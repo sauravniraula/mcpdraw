@@ -364,7 +364,9 @@ test('moves to another folder and back, with or without the files', async ({ app
   // With the files: what was unfolded stays so, and the open tab saves to the new place.
   app.nextLibrary = { path: other, move: true }
   await menu('Change folder…')
-  await expect(tree(page)).toHaveAccessibleName('Synced')
+  await expect.poll(async () => (await app.call('get_status')).library.path).toBe(other)
+  // The list is named like the title above it, wherever its folder is.
+  await expect(tree(page)).toHaveAccessibleName('My workspace')
   await expect(row(page, 'end.md')).toBeVisible()
   await page.locator('section:not([hidden]) .cm-content').click()
   await page.keyboard.type('moved ')
