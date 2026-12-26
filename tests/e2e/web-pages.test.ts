@@ -141,6 +141,13 @@ test('offers only what the server can do', async ({ cloud, page }) => {
   await expect(page.getByRole('link', { name: 'Forgot password?' })).toHaveCount(0)
 })
 
+test('leads to the start page from every page before the app', async ({ cloud, page }) => {
+  for (const path of ['/sign-in', '/sign-up', '/reset', '/device', '/invite/x']) {
+    await cloud.goto(path)
+    await expect(page.getByRole('link', { name: 'Openpleat, start page' })).toHaveAttribute('href', '/')
+  }
+})
+
 test('offers only Google where there are no passwords', async ({ cloud, page }) => {
   cloud.config = { google: true, password: false, email: false }
   for (const path of ['/sign-in', '/sign-up', '/reset']) {
