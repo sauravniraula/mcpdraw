@@ -31,7 +31,7 @@ describe('the tools of the web version', () => {
 
   it('leave out what only a computer has', () => {
     const names = tools.map((t) => t.name)
-    expect(all.map((c) => c.name).filter((n) => !names.includes(n))).toEqual(['set_auto_save', 'show_window', 'set_library', 'change_workspaces', 'get_sync_status', 'sync_now'])
+    expect(all.map((c) => c.name).filter((n) => !names.includes(n))).toEqual(['set_auto_save', 'show_window', 'set_library', 'get_sync_status', 'sync_now'])
     expect(names).toEqual(all.map((c) => c.name).filter((n) => names.includes(n)))
     const words = JSON.stringify(tools)
     for (const gone of all.map((c) => c.name).filter((n) => !names.includes(n))) expect(words).not.toContain(gone)

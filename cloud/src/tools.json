@@ -29,7 +29,7 @@
   },
   {
     "name": "get_status",
-    "description": "Lists the documents that are open in the browser tab of the person with their ids, kind, path and unsaved state, the library (the workspace of the person; every path starts with its path), which panels show, and the theme. read_only is true when the person can only view the workspace. A document that has a path saves itself, and unsaved is true until its latest changes have arrived. For a board, page is the one on screen; get_board lists them all. selection is what the person has selected on the board in front, which is what they mean by \"this\"; its ids work in read_elements and every other command. Call this first. Documents are boards (.board, a drawing canvas without edges), markdown (.md) or html (.html).",
+    "description": "Lists the documents that are open in the browser tab of the person with their ids, kind, path and unsaved state, the workspaces that you may use, with the path that everything in each starts with, the library (the one of them where new things go unless a path says otherwise), which panels show, and the theme. You can work in all of them at once. read_only is true for one that the person can only view. A document that has a path saves itself, and unsaved is true until its latest changes have arrived. For a board, page is the one on screen; get_board lists them all. selection is what the person has selected on the board in front, which is what they mean by \"this\"; its ids work in read_elements and every other command. Call this first. Documents are boards (.board, a drawing canvas without edges), markdown (.md) or html (.html).",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -64,7 +64,7 @@
   },
   {
     "name": "create_document",
-    "description": "Creates a document in a new tab and makes it active. Give a path inside the library (see get_status): the document is then kept in the workspace, where others can open it, and saves itself from there on. Without one it is only in this browser tab until save_document gives it a path. Returns its id.",
+    "description": "Creates a document in a new tab and makes it active. Give a path inside a workspace (see get_status): the document is then kept there, where others can open it, and saves itself from there on. Without one it is only in this browser tab until save_document gives it a path. Returns its id.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3333,7 +3333,7 @@
   },
   {
     "name": "change_fonts",
-    "description": "Adds a font to the workspace, for everyone in it, or removes one that was added. add_google adds a family of Google Fonts, add_file a .ttf or .otf file that is in the workspace, remove takes an added font away; text set in it then shows in the usual font.",
+    "description": "Adds a font to a workspace, for everyone in it, or removes one that was added. It is the library in get_status, or for add_file the one that has the file. add_google adds a family of Google Fonts, add_file a .ttf or .otf file, remove takes an added font away; text set in it then shows in the usual font.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3391,13 +3391,13 @@
   },
   {
     "name": "list_folder",
-    "description": "Lists the files and folders directly inside the library, where the person keeps documents, or inside a folder of it. kind is folder, markdown, html, canvas (a board) or other.",
+    "description": "Lists the files and folders directly inside a workspace, or inside a folder of one. get_status has the paths of the workspaces. kind is folder, markdown, html, canvas (a board) or other.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "path": {
           "type": "string",
-          "description": "Folder inside the library. Leave out for the library itself. An absolute path, as get_status and list_folder give them.",
+          "description": "A workspace, or a folder in one. Leave out for the library. An absolute path, as get_status and list_folder give them.",
           "pattern": "^(/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
         },
         "offset": {
@@ -3420,7 +3420,7 @@
   },
   {
     "name": "change_files",
-    "description": "Creates, renames, moves or trashes one file or folder of the workspace, for everyone in it. create_file and create_folder make \"name\" inside the folder \"path\"; a new document also opens in a tab. Never replaces an existing file. Nobody can open what is in the trash, and only a tab with unsaved changes stays open, without a file. Open tabs follow a renamed or moved file. undo_redo does not cover files.",
+    "description": "Creates, renames, moves or trashes one file or folder of a workspace, for everyone in it. To bring a document into another workspace, open it and use save_document with a path there; move only works inside one. create_file and create_folder make \"name\" inside the folder \"path\"; a new document also opens in a tab. Never replaces an existing file. Nobody can open what is in the trash, and only a tab with unsaved changes stays open, without a file. Open tabs follow a renamed or moved file. undo_redo does not cover files.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3454,6 +3454,45 @@
       "required": [
         "action",
         "path"
+      ],
+      "additionalProperties": false
+    },
+    "readOnly": false,
+    "look": false
+  },
+  {
+    "name": "change_workspaces",
+    "description": "Works with the workspaces of the person that you may use, which get_status lists. open shows the files of one in the sidebar; you do not need it to work in one. create makes a new one that only the person is in, and you can use it at once with the path in the answer. rename gives one another name for everyone in it; its path stays the same while the page is open. delete deletes one with everything in it, for everyone, at once and for good. Only an owner can rename or delete. Delete one only when the person asked for exactly that.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "What to do.",
+          "enum": [
+            "open",
+            "create",
+            "rename",
+            "delete"
+          ]
+        },
+        "workspace": {
+          "type": "string",
+          "description": "Id of the workspace from get_status, or its exact name. For all but create.",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "description": "Name for create and rename, at most 80 characters.",
+          "minLength": 1
+        },
+        "confirm": {
+          "type": "string",
+          "description": "For delete: the exact name of the workspace, to be sure that it is the right one."
+        }
+      },
+      "required": [
+        "action"
       ],
       "additionalProperties": false
     },

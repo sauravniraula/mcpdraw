@@ -16,15 +16,15 @@ const used: string[] = []
  * so one that is added later is held to the same.
  */
 
-const A = 'wa', B = 'wb'
-let tools: McpToolInfo[], run: (name: string, args: unknown, space: string | null) => Promise<unknown>
+const A = 'wa', B = 'wb', C = 'wc'
+let tools: McpToolInfo[], run: (name: string, args: unknown, space: string | string[] | null) => Promise<unknown>
 let docs: typeof import('../../src/renderer/src/lib/docs'), spaces: typeof import('../../src/renderer/src/lib/spaces'), path: string, library: typeof import('../../src/renderer/src/lib/workspace'), fonts: typeof import('../../src/renderer/src/lib/fonts')
 /** Everything in B has this in its name, so nothing of it can come out unseen. */
 const SECRET = /secret|doc-of-b|\bwb\b/i
 const content: Record<string, string> = {}
 const kinds = { board: 'canvas', md: 'markdown', html: 'html' } as const
 const file = (at: string) => { const name = at.split('/').pop()!; return { path: at, name, kind: kinds[name.split('.').pop() as 'md'], content: content[at] ?? '', version: 'v1' } }
-const names: Record<string, string> = { [A]: 'Studio', [B]: 'Secret lab' }, roots: Record<string, string> = { [A]: '/Studio', [B]: '/Secret lab' }
+const names: Record<string, string> = { [A]: 'Studio', [B]: 'Secret lab', [C]: 'Garden' }, roots: Record<string, string> = { [A]: '/Studio', [B]: '/Secret lab', [C]: '/Garden' }
 const rect = (id: string, x: number) => ({ id, type: 'shape', shape: 'rect', x, y: 0, w: 100, h: 60, rotation: 0, opacity: 1, fill: '#ffffff', stroke: '#111111', strokeWidth: 1, dash: 'solid', text: '', color: '#111111', radius: 0, fontSize: 16, align: 'center' })
 const board = (name: string) => JSON.stringify({ type: 'canvas-board', version: 1, background: '#ffffff', elements: [{ ...rect('r1', 0), name }, { ...rect('r2', 50), name }], groups: [] })
 
@@ -72,7 +72,7 @@ const others = () => ['doc-of-b', 'doc-of-b-text'].map(state)
 function page(ours: string[] = ['/Studio/plan.md', '/Studio/map.board']) {
   docs.useDocs.setState({ docs: [], active: null, toast: null })
   Object.assign(content, { '/Studio/map.board': board('ours'), '/Studio/plan.md': 'our words', '/Studio/other.board': board('ours'), '/Secret lab/secret.board': board('secret'), '/Secret lab/secret.md': 'secret words' })
-  spaces.useSpaces.setState({ open: B, on: null, list: [A, B].map((id) => ({ id, name: names[id], role: 'owner' as Role, kind: 'cloud' as const })), of: (at) => (at.startsWith('/Studio/') ? A : at.startsWith('/Secret lab/') ? B : null) })
+  spaces.useSpaces.setState({ open: B, on: { open: called('show') as never, rename: called('name'), make: called('make', (name: string) => { roots.wn = `/${name}`; spaces.useSpaces.setState((s) => ({ list: [...s.list, { id: 'wn', name, role: 'owner', kind: 'cloud' }] })); return 'wn' }) as never, erase: called('erase') as never }, list: [A, B].map((id) => ({ id, name: names[id], role: 'owner' as Role, kind: 'cloud' as const })), of: (at) => (at.startsWith('/Studio/') ? A : at.startsWith('/Secret lab/') ? B : null) })
   library.useWorkspace.setState({ root: { path: roots[B], name: names[B], isDefault: true } })
   for (const at of ours) open(at, at.split('/').pop()!)
   open('/Secret lab/secret.md', 'doc-of-b-text')
@@ -91,7 +91,8 @@ const SAMPLES: Record<string, object[]> = {
   transform_elements: [{ ids: ['r1'], dx: 5 }], arrange_elements: [{ ids: ['r1', 'r2'], action: 'align_left' }], duplicate_elements: [{ ids: ['r1'] }, { ids: ['r1'], to_document: 'map.board' }], delete_elements: [{ ids: ['r1'] }],
   edit_layers: [{ action: 'group', ids: ['r1', 'r2'] }], change_variables: [{ kind: 'color', set: [{ name: 'Ink', light: '#123456' }] }], select_elements: [{ ids: ['r1'] }], set_board: [{ background: '#eeeeee' }], edit_pages: [{ action: 'add' }],
   combine_elements: [{ ids: ['r1', 'r2'], action: 'union' }], add_svg: [{ svg: '<svg/>' }], list_fonts: [{}, { from: 'google' }], change_fonts: [{ action: 'add_google', font: 'Inter' }, { action: 'add_file', path: '/Studio/f.ttf' }, { action: 'remove', font: 'Ours' }],
-  set_panels: [{ layers: true }], list_folder: [{}, { path: '/Studio/Docs' }], change_files: [{ action: 'create_folder', path: '/Studio', name: 'New' }, { action: 'create_file', path: '/Studio', name: 'n.md' }, { action: 'rename', path: '/Studio/plan.md', name: 'p.md' }, { action: 'move', path: '/Studio/plan.md', to: '/Studio/Docs' }, { action: 'trash', path: '/Studio/plan.md' }]
+  set_panels: [{ layers: true }], list_folder: [{}, { path: '/Studio/Docs' }], change_workspaces: [{ action: 'open', workspace: 'Studio' }, { action: 'create', name: 'New' }, { action: 'rename', workspace: A, name: 'Atelier' }, { action: 'delete', workspace: 'Studio', confirm: 'Studio' }],
+  change_files: [{ action: 'create_folder', path: '/Studio', name: 'New' }, { action: 'create_file', path: '/Studio', name: 'n.md' }, { action: 'rename', path: '/Studio/plan.md', name: 'p.md' }, { action: 'move', path: '/Studio/plan.md', to: '/Studio/Docs' }, { action: 'trash', path: '/Studio/plan.md' }]
 }
 /** Reading SVG needs the parser of a browser. */
 const FAILS: Record<string, RegExp> = { add_svg: /DOMParser/ }
@@ -103,7 +104,7 @@ function places(schema: Schema, is: (name: string, s: Schema) => boolean, value:
   return Object.entries(schema.properties ?? {}).flatMap(([k, s]) => places(s, is, value, k).map((v) => ({ [k]: v })))
 }
 const isDocument = (name: string) => /(^|_)document$/.test(name), isPath = (_: string, s: Schema) => s.pattern === path
-const tried = async (name: string, args: unknown, space: string | null = A) => { try { return { result: await run(name, args, space) } } catch (e) { return { error: (e as Error).message } } }
+const tried = async (name: string, args: unknown, space: string | string[] | null = A) => { try { return { result: await run(name, args, space) } } catch (e) { return { error: (e as Error).message } } }
 const each = async (check: (t: McpToolInfo) => Promise<void>) => { for (const t of tools) { page(); await check(t) } }
 
 describe('what an app of one workspace sees while another is chosen', () => {
@@ -251,5 +252,74 @@ describe('names that could come out on the side', () => {
   it('without a workspace, or one that the person is not in, nothing runs', async () => {
     for (const space of [null, 'wx']) for (const t of tools) expect(await tried(t.name, SAMPLES[t.name][0], space), t.name).toEqual({ error: 'The person is not in this workspace any more.' })
     expect(used).toEqual([])
+  })
+})
+
+describe('an app of several workspaces', () => {
+  const both = [A, C]
+  function garden() {
+    page()
+    api.mcpWritePath = called('write', (at: string) => file(at))
+    api.mcpReadFile = called('read', () => new Uint8Array(3)) as never
+    Object.assign(content, { '/Garden/herbs.md': 'mint', '/Garden/beds.board': board('beds') })
+    spaces.useSpaces.setState((s) => ({ list: [...s.list, { id: C, name: 'Garden', role: 'owner' as Role, kind: 'cloud' as const }], of: (at) => (at.startsWith('/Garden/') ? C : at.startsWith('/Studio/') ? A : at.startsWith('/Secret lab/') ? B : null) }))
+    open('/Garden/herbs.md', 'herbs')
+    open('/Garden/beds.board', 'beds')
+    open('/Secret lab/secret.board', 'doc-of-b')
+    used.length = 0
+  }
+  beforeEach(garden)
+  const role = (id: string, role: Role) => spaces.useSpaces.setState((s) => ({ list: s.list.map((w) => (w.id === id ? { ...w, role } : w)) }))
+
+  it('sees all of them at once, and nothing else', async () => {
+    const status = await run('get_status', {}, both)
+    expect(status).toMatchObject({ workspaces: [{ id: A, name: 'Studio', path: '/Studio', read_only: false, open: false }, { id: C, name: 'Garden', path: '/Garden' }], documents: [{ id: 'plan.md' }, { id: 'map.board' }, { id: 'herbs' }, { id: 'beds', active: true }] })
+    expect(stringify(status)).not.toMatch(SECRET)
+    expect([await run('read_text', { document: 'plan.md' }, both), await run('read_text', { document: 'herbs' }, both)]).toMatchObject([{ text: 'our words' }, { text: 'mint' }])
+    for (const t of tools) for (const args of SAMPLES[t.name]) {
+      garden()
+      const before = others(), { result, error } = await tried(t.name, args, both), what = `${t.name} ${stringify(args)}`
+      expect(`${stringify(result)} ${error}`, what).not.toMatch(SECRET)
+      expect(used.join('\n').replace('"search":"secret"', ''), what).not.toMatch(SECRET)
+      expect(others(), what).toEqual(before)
+    }
+    expect(await tried('open_document', { path: '/Secret lab/secret.md' }, both)).toEqual({ error: '“/Secret lab/secret.md” is in none of the workspaces that this app may use. Every path starts with the one it is in: “/Studio”, “/Garden”.' })
+    expect(await tried('read_text', { document: 'doc-of-b-text' }, both)).toHaveProperty('error', expect.stringContaining('no open document has the id'))
+  }, 30_000)
+
+  it('works from one into another', async () => {
+    expect(await tried('save_document', { document: 'herbs', path: '/Studio/herbs.md' }, both)).toHaveProperty('result')
+    expect(used.join()).toContain('/Studio/herbs.md')
+    garden()
+    expect(await tried('duplicate_elements', { document: 'map.board', ids: ['r1'], to_document: 'beds' }, both)).toHaveProperty('result')
+    expect(stringify(state('beds'))).toContain('ours')
+    expect(await tried('list_folder', { path: '/Garden' }, both)).toHaveProperty('result.path', '/Garden')
+  })
+
+  it('uses in each the role that the person has there', async () => {
+    role(A, 'viewer')
+    expect(await tried('set_board', { document: 'beds', background: '#eeeeee' }, both)).toHaveProperty('result')
+    expect(await tried('set_board', { document: 'map.board', background: '#eeeeee' }, both)).toMatchObject({ error: expect.stringContaining('can only view "Studio"') })
+    expect(await tried('change_files', { action: 'trash', path: '/Studio/plan.md' }, both)).toMatchObject({ error: expect.stringContaining('can only view "Studio"') })
+    expect(await tried('duplicate_elements', { document: 'map.board', ids: ['r1'], to_document: 'beds' }, both)).toHaveProperty('result')
+    expect(await tried('duplicate_elements', { document: 'beds', ids: ['r1'], to_document: 'map.board' }, both)).toMatchObject({ error: expect.stringContaining('can only view "Studio"') })
+    expect(await tried('export_document', { document: 'map.board', path: '/Garden/map.png' }, both)).toHaveProperty('result')
+    expect(await tried('export_document', { document: 'beds', path: '/Studio/beds.png' }, both)).toMatchObject({ error: expect.stringContaining('can only view "Studio"') })
+  })
+
+  it('makes, renames and deletes workspaces, only its own and as an owner', async () => {
+    const change = (args: object) => tried('change_workspaces', args, both)
+    role(C, 'admin')
+    for (const [args, error] of [
+      [{ action: 'delete', workspace: 'Secret lab', confirm: 'Secret lab' }, 'There is no workspace "Secret lab". get_status lists them.'], [{ action: 'open', workspace: B }, 'There is no workspace "wb". get_status lists them.'],
+      [{ action: 'rename', workspace: 'Garden', name: 'x' }, 'The person is not an owner of "Garden", so they can’t rename it.'], [{ action: 'delete', workspace: 'Garden', confirm: 'Garden' }, 'The person is not an owner of "Garden", so they can’t delete it.'],
+      [{ action: 'delete', workspace: 'Studio' }, 'confirm is required for action delete.'], [{ action: 'delete', workspace: A, confirm: 'studio' }, 'confirm must be the exact name of the workspace, "Studio". Nothing was deleted.'], [{ action: 'create' }, 'name is required for action create.']
+    ] as const) expect(await change(args), stringify(args)).toEqual({ error })
+    expect(used).toEqual([])
+    expect(await change({ action: 'rename', workspace: 'Studio', name: ' Atelier ' })).toMatchObject({ result: { id: A, name: 'Atelier', path: '/Studio' } })
+    expect(await change({ action: 'delete', workspace: A, confirm: 'Studio' })).toEqual({ result: { deleted: A, name: 'Studio' } })
+    expect(used).toEqual(['name ["wa","Atelier"]', 'erase ["wa"]'])
+    spaces.useSpaces.setState((s) => ({ list: s.list.filter((w) => w.id === A) }))
+    expect(await change({ action: 'delete', workspace: A, confirm: 'Studio' })).toHaveProperty('error', expect.stringContaining('the only workspace'))
   })
 })

@@ -13,7 +13,7 @@ import { openPage, selectionOf } from '../selection'
 import { boardPicture, pageParts, REGION, type Region } from './board'
 import { atPage, cut, docOf, DOCUMENT, elementOf, IDS, PAGE, pageList, staying, textOf, type OnBoard } from './context'
 import { panels } from './files'
-import { workspaces } from './spaces'
+import { spacesIn, workspaces } from './spaces'
 import { absolutePath, choice, command, flag, integer, list, object, READS, text, type Command } from './schema'
 import type { Scope } from './scope'
 
@@ -138,8 +138,8 @@ export const documentCommands: Command[] = [
   command('get_status', 'Lists the open documents (tabs) with their ids, kind, path and unsaved state, the library (the folder of the first workspace, which also has the folders of most others), the workspaces with their folders, which can be anywhere on the computer (kind is local or cloud, and new files belong into the one that is open unless the person wants them elsewhere), which panels show, the theme, and whether auto save is on. ' + ABOUT,
     object({}), async (_, scope) => {
       const { web } = window.api, { autoSave } = useDocs.getState(), { library } = useWorkspace.getState(), front = scope.front()
-      return { documents: scope.docs().map((d) => summary(d, d === front)), library: (!web && library) || scope.library(), ...(window.api.spaces ? { workspaces: await workspaces() } : {}), panels: panels(), theme: useTheme.getState().theme, ...(web ? { read_only: !canEdit(web.at(scope.space!)!.workspace.role) } : { auto_save: autoSave }), ...picked(scope) }
-    }, { ...READS, web: { description: 'Lists the documents that are open in the browser tab of the person with their ids, kind, path and unsaved state, the library (the workspace of the person; every path starts with its path), which panels show, and the theme. read_only is true when the person can only view the workspace. A document that has a path saves itself, and unsaved is true until its latest changes have arrived. ' + ABOUT } }),
+      return { documents: scope.docs().map((d) => summary(d, d === front)), library: (!web && library) || scope.library(), ...(window.api.spaces ? { workspaces: await workspaces() } : {}), panels: panels(), theme: useTheme.getState().theme, ...(web ? { read_only: !canEdit(web.at(scope.space!)!.workspace.role), workspaces: spacesIn(scope) } : { auto_save: autoSave }), ...picked(scope) }
+    }, { ...READS, web: { description: 'Lists the documents that are open in the browser tab of the person with their ids, kind, path and unsaved state, the workspaces that you may use, with the path that everything in each starts with, the library (the one of them where new things go unless a path says otherwise), which panels show, and the theme. You can work in all of them at once. read_only is true for one that the person can only view. A document that has a path saves itself, and unsaved is true until its latest changes have arrived. ' + ABOUT } }),
 
   command<{ theme: Theme }>('set_theme', 'Sets the look of the interface. It does not change documents.',
     object({ theme: choice('system follows the device.', THEMES) }, ['theme']), async (a) => { setTheme(a.theme); return { theme: a.theme } }),
@@ -163,7 +163,7 @@ export const documentCommands: Command[] = [
       }
       checkFree(a.path, kind)
       return open((await window.api.mcpWritePath(a.path, kind === 'canvas' ? serializeBoard([], parseBoard('').background) : (a.text ?? ''), a.overwrite ?? false)).path)
-    }, { web: { description: 'Creates a document in a new tab and makes it active. Give a path inside the library (see get_status): the document is then kept in the workspace, where others can open it, and saves itself from there on. Without one it is only in this browser tab until save_document gives it a path. Returns its id.' } }),
+    }, { web: { description: 'Creates a document in a new tab and makes it active. Give a path inside a workspace (see get_status): the document is then kept there, where others can open it, and saves itself from there on. Without one it is only in this browser tab until save_document gives it a path. Returns its id.' } }),
 
   command<{ path: string }>('open_document', 'Opens a .board, .md or .html file in a tab and makes it active. If it is already open, switches to that tab and keeps its unsaved changes; without any, it shows what is in the file now.',
     object({ path: absolutePath('File to open.') }, ['path']), (a) => open(a.path), { look: true }),

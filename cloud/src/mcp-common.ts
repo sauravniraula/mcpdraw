@@ -9,10 +9,13 @@ export const MAX_MESSAGE = 16 * 1024 * 1024
 
 /** What mcp.ts found out about a request, in a header that only it sets. Nothing else of the request reaches the hub but its body. */
 export type Facts =
-  | { type: 'tab'; user: string; workspace: string; session: string }
-  | { type: 'app'; user: string; workspace: string; grant: string; access: McpAccess; role: Role; app: string; headers: McpHeaders }
+  | { type: 'tab'; session: string }
+  | { type: 'app'; grant: string; access: McpAccess; /** In each of its workspaces. */ roles: Role[]; app: string; headers: McpHeaders }
 export interface McpHeaders { version: string | null; method: string | null; name: string | null }
 export const FACTS = 'x-openpleat-hub'
+
+/** Of a grant `g` and a membership `m` of its person: whether the app may use that workspace. */
+export const REACH = 'm.userId = g.user AND (g.everything = 1 OR EXISTS (SELECT 1 FROM mcp_reach w WHERE w.grant_id = g.id AND w.workspace = m.organizationId))'
 
 /** 256 random bits. */
 export const secret = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')

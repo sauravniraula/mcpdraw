@@ -25,7 +25,6 @@ export const loadApps = () => readApps().then(() => {}, () => {})
 export const STILL = 30_000
 interface Work { workspace: string; app: string; running: number; timer?: ReturnType<typeof setTimeout> }
 export const useWork = create<{ at: Work[] }>(() => ({ at: [] }))
-export const worksIn = (at: Work[], workspace: string, app: string) => at.some((w) => w.workspace === workspace && w.app === app)
 
 /** Notes that a tool of an app runs. The function it returns says that it is done. */
 export function working(workspace: string, app: string): () => void {

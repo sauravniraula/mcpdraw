@@ -15,7 +15,7 @@ test('an AI app is let in, works in the open tab, and is out once it is disconne
 
   // The tools are known without a tab, and say what to do.
   expect(await app.tools()).toEqual(expect.arrayContaining(['get_status', 'create_document', 'create_elements', 'take_picture']))
-  await expect(app.use('get_status')).rejects.toThrow(`${server.url}/w/${ada.team.id}`)
+  await expect(app.use('get_status')).rejects.toThrow(`${server.url}/app`)
 
   const page = await ada.context.newPage()
   await page.goto(`${server.url}/w/${ada.team.id}`)
@@ -51,11 +51,30 @@ test('an AI app is let in, works in the open tab, and is out once it is disconne
   await expect.poll(() => app.status()).toBe(401)
 })
 
+test('one app uses all workspaces at once, and makes, renames and deletes them', async ({ person, server }) => {
+  const ada = await person('Ada'), app = await AiApp.arrive(server.url), names = async () => ((await (await ada.request.get(`${server.url}/api/v1/me`)).json()) as { workspaces: { name: string }[] }).workspaces.map((w) => w.name).toSorted()
+  await app.signIn(ada, press('Allow'))
+  const page = await ada.context.newPage()
+  await page.goto(`${server.url}/app`)
+  await expect.poll(() => app.use('get_status').then(() => 'there', () => 'no tab')).toBe('there')
+  const made = await app.use<{ id: string; path: string }>('change_workspaces', { action: 'create', name: 'Garden' })
+  expect(made.path).toBe('/Garden')
+  const note = await app.use<{ id: string }>('create_document', { kind: 'markdown', path: '/Garden/Herbs.md', text: 'mint' })
+  await app.use('save_document', { document: note.id, path: `/${ada.team.name}/Herbs.md` })
+  await expect.poll(async () => { const f = (await list(ada)).find((x) => x.name === 'Herbs.md'); return f && ada.read(f) }).toBe('mint')
+  await app.use('change_workspaces', { action: 'rename', workspace: made.id, name: 'Allotment' })
+  expect(await names()).toEqual(['Allotment', ada.team.name].toSorted())
+  await expect(app.use('change_workspaces', { action: 'delete', workspace: made.id, confirm: 'Garden' })).rejects.toThrow('exact name')
+  await app.use('change_workspaces', { action: 'delete', workspace: made.id, confirm: 'Allotment' })
+  expect(await names()).toEqual([ada.team.name])
+  await expect(app.use('change_workspaces', { action: 'delete', workspace: ada.team.id, confirm: ada.team.name })).rejects.toThrow('only workspace')
+})
+
 test('an app may never do more than the person, whose role can change', async ({ person, server }) => {
   const ada = await person('Ada'), ben = await person('Ben'), app = await AiApp.arrive(server.url)
   await ada.invite(ben, 'member')
   await ada.add('Shared.md', 'kept')
-  await app.signIn(ben, async (page) => { await page.getByLabel('Workspace').selectOption({ label: ada.team.name }); await press('Allow')(page) })
+  await app.signIn(ben, async (page) => { await page.getByRole('checkbox', { name: /^All my workspaces/ }).uncheck(); await page.getByRole('checkbox', { name: ada.team.name }).check(); await press('Allow')(page) })
   const page = await ben.context.newPage()
   await page.goto(`${server.url}/w/${ada.team.id}`)
   await expect.poll(() => app.use('get_status').then(() => 'there', () => 'no tab')).toBe('there')

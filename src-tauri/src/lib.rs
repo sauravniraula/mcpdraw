@@ -525,7 +525,7 @@ pub fn run() {
         typefaces::font_list, typefaces::font_file, typefaces::font_import, typefaces::font_remove, typefaces::font_catalog, typefaces::font_google, mcp::mcp_add_font,
         recent::recent_files, recent::note_recent, recent::open_recent,
         mcp::mcp_register, mcp::mcp_reply, mcp::mcp_status, mcp::mcp_set_enabled, mcp::mcp_set_always_on, mcp::mcp_set_port, mcp::mcp_disconnect,
-        mcp::mcp_approvals, mcp::mcp_approval_reply, mcp::mcp_open_path, mcp::mcp_read_file, mcp::mcp_write_path,
+        mcp::mcp_approvals, mcp::mcp_approval_reply, mcp::mcp_open_path, mcp::mcp_read_file, mcp::mcp_write_path, sync::workspaces::mcp_remove_workspace,
         library::library_change, library::mcp_set_library, workspace::library, workspace::list_dir, workspace::create_entry, workspace::create_document, workspace::rename_entry,
         workspace::move_entry, workspace::trash_entry, workspace::confirm_trash, workspace::open_entry, workspace::read_entry, workspace::reveal_entry,
         sync::sync_offered, sync::sync_status, sync::sync_sign_in, sync::sync_cancel, sync::sync_sign_out, sync::sync_set_workspace, sync::sync_now,

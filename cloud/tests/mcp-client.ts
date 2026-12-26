@@ -1,6 +1,6 @@
 import { env, exports } from 'cloudflare:workers'
 import { expect } from 'vitest'
-import type { FromTab, McpAccess, McpApp, ToTab } from '../../src/shared/cloud'
+import type { FromTab, McpAccess, McpApp, McpReach, ToTab } from '../../src/shared/cloud'
 import type { Hub } from '../src/hub'
 import { APP, post, someAddress, type Person } from './people'
 
@@ -32,10 +32,10 @@ export function queryOf(client: string, challenge: string, change: Record<string
   const all: Record<string, string | null> = { response_type: 'code', client_id: client, redirect_uri: BACK, code_challenge: challenge, code_challenge_method: 'S256', state: 's&1', resource: RESOURCE, scope: 'edit', ...change }
   return `?${new URLSearchParams(Object.entries(all).filter((e): e is [string, string] => e[1] !== null))}`
 }
-export const decide = (who: Person, query: string, allow = true, access: McpAccess = 'edit', workspace = who.workspace.id) => post(who, '/api/v1/mcp/decide', { query, allow, workspace, access })
+export const decide = (who: Person, query: string, allow = true, access: McpAccess = 'edit', workspaces: McpReach = [who.workspace.id]) => post(who, '/api/v1/mcp/decide', { query, allow, workspaces, access })
 export const paramsOf = (to: string) => Object.fromEntries(new URL(to).searchParams)
-export async function codeFor(who: Person, client: string, challenge: string, access: McpAccess = 'edit', workspace = who.workspace.id): Promise<string> {
-  const res = await decide(who, queryOf(client, challenge), true, access, workspace)
+export async function codeFor(who: Person, client: string, challenge: string, access: McpAccess = 'edit', workspaces: McpReach = [who.workspace.id]): Promise<string> {
+  const res = await decide(who, queryOf(client, challenge), true, access, workspaces)
   expect(res.status).toBe(200)
   return paramsOf((await res.json<{ to: string }>()).to).code
 }
@@ -49,8 +49,8 @@ export async function errorOf(res: Response): Promise<[number, string]> { return
 
 /** An app that a person has let in. */
 export interface Connected extends Tokens { client: string; code: string; verifier: string; grant: string }
-export async function connect(who: Person, access: McpAccess = 'edit', workspace = who.workspace.id): Promise<Connected> {
-  const client = await newClient(), { verifier, challenge } = await pkce(), code = await codeFor(who, client, challenge, access, workspace)
+export async function connect(who: Person, access: McpAccess = 'edit', workspaces: McpReach = [who.workspace.id]): Promise<Connected> {
+  const client = await newClient(), { verifier, challenge } = await pkce(), code = await codeFor(who, client, challenge, access, workspaces)
   const res = await redeem(client, code, verifier)
   expect(res.status).toBe(200)
   const tokens = await res.json<Tokens>()
@@ -73,7 +73,7 @@ export async function call(token: string, name: string, args?: unknown): Promise
 /** Whether an access token opens the door. */
 export const works = async (token: string) => (await rpc(token, 'ping')).status === 200
 
-export const hubOf = (who: Person, workspace = who.workspace.id) => env.HUB.get(env.HUB.idFromName(`${who.user.id}:${workspace}`)) as DurableObjectStub<Hub>
+export const hubOf = (who: Person) => env.HUB.get(env.HUB.idFromName(who.user.id)) as DurableObjectStub<Hub>
 
 /** A tab that answers calls with what `run` gives. Null leaves a call open. */
 export class Tab {
@@ -92,9 +92,9 @@ export class Tab {
   }
   send(m: FromTab) { this.ws.send(JSON.stringify(m)) }
 }
-export const upgrade = (who: Person, workspace = who.workspace.id, headers: Record<string, string> = {}) => who.fetch(`/api/v1/w/${workspace}/mcp`, { headers: { upgrade: 'websocket', ...headers } })
-export async function openTab(who: Person, run: Tab['run'] = (c) => ({ result: c.args }), { front = true, id = crypto.randomUUID() as string, workspace = who.workspace.id } = {}): Promise<Tab> {
-  const res = await upgrade(who, workspace)
+export const upgrade = (who: Person, headers: Record<string, string> = {}) => who.fetch('/api/v1/hub', { headers: { upgrade: 'websocket', ...headers } })
+export async function openTab(who: Person, run: Tab['run'] = (c) => ({ result: c.args }), { front = true, id = crypto.randomUUID() as string } = {}): Promise<Tab> {
+  const res = await upgrade(who)
   if (!res.webSocket) throw new Error(`No connection: ${res.status} ${await res.text()}`)
   const tab = new Tab(res.webSocket, run)
   tab.send({ type: 'hello', id, front })

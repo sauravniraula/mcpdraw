@@ -216,6 +216,8 @@ export interface Api {
   /** Images only. */
   mcpReadFile(path: string): Promise<Uint8Array>
   mcpWritePath(path: string, data: Uint8Array | string, overwrite: boolean): Promise<{ path: string; name: string; version?: string }>
+  /** Moves the folder of a workspace to the trash without asking. Only while an MCP call is running, and not on the web. */
+  mcpRemoveWorkspace(id: string): Promise<void>
 
   /** Absent in the desktop app. */
   web?: {

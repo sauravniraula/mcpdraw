@@ -210,6 +210,11 @@ impl Mcp {
     }
 }
 
+/// What only an agent may do works while one waits for an answer, and never for the page by itself.
+pub fn agent_waits(mcp: &Mcp) -> Reply<()> {
+    mcp.hub.busy().then_some(()).ok_or("Only a connected agent can do this.".into())
+}
+
 /// The commands below take any path, so they only work while an agent waits for an answer.
 pub fn agent_path(mcp: &Mcp, path: &str) -> Reply<PathBuf> {
     if !mcp.hub.busy() {

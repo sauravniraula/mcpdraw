@@ -44,8 +44,8 @@ export const fileCommands: Command[] = [
       const all = (await window.api.listDir(path)).sort((p, q) => Number(q.kind === 'folder') - Number(p.kind === 'folder') || (p.name < q.name ? -1 : 1))
       return { path, total: all.length, entries: all.slice(offset, offset + limit), next_offset: offset + limit < all.length ? offset + limit : null }
     }, { ...READS, web: {
-      description: 'Lists the files and folders directly inside the library, where the person keeps documents, or inside a folder of it. kind is folder, markdown, html, canvas (a board) or other.',
-      inputSchema: listing('Folder inside the library. Leave out for the library itself.')
+      description: 'Lists the files and folders directly inside a workspace, or inside a folder of one. get_status has the paths of the workspaces. kind is folder, markdown, html, canvas (a board) or other.',
+      inputSchema: listing('A workspace, or a folder in one. Leave out for the library.')
     } }),
 
   command<{ action: string; path: string; name?: string; to?: string }>('change_files', 'Creates, renames, moves, trashes or reveals one file or folder in the library or in any workspace. create_file and create_folder make "name" inside the folder "path"; a new document also opens in a tab. Never replaces an existing file. trash uses the system trash; a tab with unsaved changes stays open without a file. Open tabs follow a renamed or moved file. reveal shows the file to the person in Finder or the file manager and changes nothing. The folder of a workspace itself is not one of them; use change_workspaces for that. undo_redo does not cover files.',
@@ -66,7 +66,7 @@ export const fileCommands: Command[] = [
           return { trashed: a.path }
       }
     }, { web: {
-      description: 'Creates, renames, moves or trashes one file or folder of the workspace, for everyone in it. create_file and create_folder make "name" inside the folder "path"; a new document also opens in a tab. Never replaces an existing file. Nobody can open what is in the trash, and only a tab with unsaved changes stays open, without a file. Open tabs follow a renamed or moved file. undo_redo does not cover files.',
+      description: 'Creates, renames, moves or trashes one file or folder of a workspace, for everyone in it. To bring a document into another workspace, open it and use save_document with a path there; move only works inside one. create_file and create_folder make "name" inside the folder "path"; a new document also opens in a tab. Never replaces an existing file. Nobody can open what is in the trash, and only a tab with unsaved changes stays open, without a file. Open tabs follow a renamed or moved file. undo_redo does not cover files.',
       // A browser cannot show a file in the Finder.
       inputSchema: changes(Object.keys(NEEDS).filter((k) => k !== 'reveal'))
     } })

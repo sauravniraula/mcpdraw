@@ -122,7 +122,7 @@ test('an AI app stays in its workspace while the person is in another', async ({
   const ada = await person('Ada'), studio = await ada.make('Studio'), lab = await ada.make('Secret lab'), app = await AiApp.arrive(server.url), other = await AiApp.arrive(server.url)
   await ada.look()
   const plan = await ada.add('Plan.md', 'plan', studio), secret = await ada.add('Hidden.md', 'secret words', lab)
-  for (const [one, name] of [[app, 'Studio'], [other, 'Secret lab']] as const) await one.signIn(ada, async (page) => { await page.getByLabel('Workspace').selectOption({ label: name }); await press('Allow')(page) })
+  for (const [one, name] of [[app, 'Studio'], [other, 'Secret lab']] as const) await one.signIn(ada, async (page) => { await page.getByRole('checkbox', { name: /^All my workspaces/ }).uncheck(); await page.getByRole('checkbox', { name }).check(); await press('Allow')(page) })
   const page = await ada.open(plan)
   await expect(text(page)).toHaveText('plan')
   await space(page, 'Secret lab').click()
@@ -146,10 +146,11 @@ test('an AI app stays in its workspace while the person is in another', async ({
   await expect(tab(page, 'Made.md')).toHaveAttribute('title', 'Made.md, in Studio')
   await expect(files(page)).toHaveText(['Hidden.md'])
   await expect(page.getByRole('button', { name: 'AI apps: Claude Code is working in Secret lab' })).toBeVisible()
-  // With its last tab closed, the workspace is not open here any more.
+  // With its last tab closed, the app still works through this page.
   for (const name of ['Plan.md', 'Made.md']) await page.getByRole('button', { name: `Close ${name}` }).click()
-  await expect.poll(() => app.use('get_status').then(() => '', (e: Error) => e.message)).toContain(`${server.url}/w/${studio}`)
-  expect(await other.use('get_status')).toMatchObject({ documents: [{ name: 'Hidden.md' }] })
+  expect(await app.use('get_status')).toMatchObject({ library: { name: 'Studio' }, documents: [] })
+  await page.close()
+  await expect.poll(() => app.use('get_status').then(() => '', (e: Error) => e.message)).toContain(`${server.url}/app`)
 })
 
 test('a server that is killed while the workspace changes loses nothing', async ({ person, server }) => {

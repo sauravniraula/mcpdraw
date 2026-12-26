@@ -59,6 +59,9 @@ export interface SpaceActions {
   people?(id: string): void
   copyLink?(id: string): void
   leave?(id: string): void
+  /** Web, for AI apps, without a question: makes one and returns its id, or deletes one for everyone. */
+  make?(name: string): Promise<string>
+  erase?(id: string): Promise<void>
   delete?(id: string): void
 }
 

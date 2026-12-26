@@ -194,7 +194,7 @@ describe('the question to the person', () => {
 
   it('is only answered by the person in the browser, on our own page', async () => {
     const ada = await person(), { challenge } = await pkce(), client = await newClient(), query = queryOf(client, challenge), app = await connect(ada)
-    const body = JSON.stringify({ query, allow: true, workspace: ada.workspace.id, access: 'edit' })
+    const body = JSON.stringify({ query, allow: true, workspaces: [ada.workspace.id], access: 'edit' })
     const session = await env.DB.prepare('SELECT token FROM session WHERE userId = ?').bind(ada.user.id).first<string>('token')
     for (const origin of ['https://evil.example', 'null', '']) expect([origin, (await ada.fetch('/api/v1/mcp/decide', { method: 'POST', body, headers: { origin } })).status]).toEqual([origin, 403])
     // The session of the desktop app is good for everything else.
@@ -209,10 +209,10 @@ describe('the question to the person', () => {
 
   it('gives access only to a workspace of the person', async () => {
     const ada = await person(), eve = await person('Eve'), { challenge } = await pkce(), query = queryOf(await newClient(), challenge)
-    expect((await decide(eve, query, true, 'edit', ada.workspace.id)).status).toBe(404)
+    expect((await decide(eve, query, true, 'edit', [ada.workspace.id])).status).toBe(404)
     expect((await post(eve, '/api/v1/mcp/decide', { query, allow: true })).status).toBe(400)
-    expect((await post(eve, '/api/v1/mcp/decide', { query, allow: true, workspace: eve.workspace.id, access: 'full' })).status).toBe(400)
-    expect((await post(eve, '/api/v1/mcp/decide', { query, allow: 'yes', workspace: eve.workspace.id, access: 'edit' })).status).toBe(400)
+    expect((await post(eve, '/api/v1/mcp/decide', { query, allow: true, workspaces: [eve.workspace.id], access: 'full' })).status).toBe(400)
+    expect((await post(eve, '/api/v1/mcp/decide', { query, allow: 'yes', workspaces: [eve.workspace.id], access: 'edit' })).status).toBe(400)
     expect(await grantsOf(eve)).toBe(0)
   })
 
@@ -277,7 +277,7 @@ describe('codes', () => {
   it('give tokens that open the workspace, once', async () => {
     const ada = await person(), client = await newClient(), { verifier, challenge } = await pkce(), code = await codeFor(ada, client, challenge, 'read')
     // Allowed but not fetched yet: another tab that hears of it has to find it.
-    expect((await appsOf(ada)).map((a) => [a.name, a.host, a.workspace, a.access, a.used])).toEqual([['Test app', '127.0.0.1', ada.workspace.id, 'read', null]])
+    expect((await appsOf(ada)).map((a) => [a.name, a.host, a.workspaces, a.access, a.used])).toEqual([['Test app', '127.0.0.1', [ada.workspace.id], 'read', null]])
     const res = await redeem(client, code, verifier), tokens = await res.json<Tokens>()
     expect([res.status, res.headers.get('cache-control')]).toEqual([200, 'no-store'])
     expect(tokens).toEqual({ access_token: expect.stringMatching(/^[\w-]{43}$/), refresh_token: expect.stringMatching(/^[\w-]{43}$/), token_type: 'Bearer', expires_in: 3600, scope: 'read' })
@@ -411,7 +411,7 @@ describe('the end of a connection', () => {
   it('comes when the person leaves the workspace, for good', async () => {
     const ada = await person(), bob = await person('Bob')
     await join(ada, bob, 'member')
-    const app = await connect(bob, 'edit', ada.workspace.id), own = await connect(bob)
+    const app = await connect(bob, 'edit', [ada.workspace.id]), own = await connect(bob)
     expect(await works(app.access_token)).toBe(true)
     expect((await post(ada, '/api/auth/organization/remove-member', { organizationId: ada.workspace.id, memberIdOrEmail: bob.user.email })).status).toBe(200)
     expect([await works(app.access_token), await errorOf(await refresh(app.client, app.refresh_token)), await works(own.access_token)]).toEqual([false, [400, 'invalid_grant'], true])
@@ -422,7 +422,7 @@ describe('the end of a connection', () => {
   it('comes with the workspace and with the account', async () => {
     const ada = await person(), bob = await person('Bob')
     await join(ada, bob, 'member')
-    const app = await connect(bob, 'edit', ada.workspace.id)
+    const app = await connect(bob, 'edit', [ada.workspace.id])
     expect((await post(ada, '/api/auth/organization/delete', { organizationId: ada.workspace.id })).status).toBe(200)
     expect(await works(app.access_token)).toBe(false)
     const own = await connect(bob)

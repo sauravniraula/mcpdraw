@@ -76,7 +76,7 @@ Cloud service (`cloud/`): one Worker for the page, the API, the rooms and previe
 - SVG that becomes shapes is only read as data (`readSvg`) and never put into the page. What a board cannot show is named in a message.
 - The page can only save to paths the user picked in a dialog or opened. The `mcp*` file calls take any path, but only while an MCP call is running.
 - The MCP server of the desktop app is web only (Streamable HTTP with OAuth, no stdio), listens on this computer only, and is off until switched on. Only the dialog in the app can approve a client. No tool may change MCP settings or approvals.
-- In the cloud, an AI app gets one workspace, and at most what the person may do there at that moment. Only the person can let it in, in the browser. Its tools run in an open tab of that person, and `runCommand` gets the workspace with every call: commands take documents, fonts and the library from their `Scope`, never from the stores. Run `npm run tools` after changing a command. `docs/cloud/MCP.md` has the rules.
+- In the cloud, an AI app gets the workspaces that the person ticks, or all, and in each at most what the person may do there at that moment. Only the person can let it in or change which ones, in the browser. Its tools run in an open tab of that person, and `runCommand` gets the workspaces with every call: commands take documents, fonts and the library from their `Scope`, never from the stores. Run `npm run tools` after changing a command. `docs/cloud/MCP.md` has the rules.
 - What a person can do in the app, an MCP tool can do too. Add or extend a command in `lib/commands/` with every new feature.
 - SVG files use an ordinary font instead of the system font, which browsers draw wider inside an SVG image. PNG and PDF use the font on screen.
 - Element DOM order is stable (sorted by id) and stacking uses `z-index`; moving an iframe in the DOM reloads it.
@@ -90,7 +90,7 @@ Cloud service (`cloud/`): one Worker for the page, the API, the rooms and previe
 - “My workspace” is the library itself. The folders of all other workspaces are in the library and hidden there, except local ones whose folder the person chose somewhere else. A folder belongs to the workspace whose mark is in it, never to one of the same name, and one that is missing is never made again.
 - File operations of the page reach the library and the folders of local workspaces outside it. Rust takes these from the stored list and looks at the mark each time, never from a path the page sends.
 - A folder is synced only while `sync.json` has its mark. One that became local is never synced or written into again: downloading makes a new folder. Before a workspace is removed from this computer, sync ends, so nothing is deleted in the cloud.
-- Only the person makes a workspace one of the cloud, keeps one only here, chooses another folder for one, or removes one. No tool does it, except that `change_workspaces` downloads one or stops its sync, as it could before there were local ones.
+- `change_workspaces` makes, renames and deletes workspaces for an AI app, in the app and on the web. On the computer deleting is moving to the trash, and what is in the cloud stays there. On the web it is for good, so it needs the exact name and an owner. Uploading a local workspace, another folder for one, and who is in one stay with the person.
 - The interface is black, white and neutral grey, without tints. Magenta is only for snapping, and small colours only tell people apart in live editing.
 
 ## Checks

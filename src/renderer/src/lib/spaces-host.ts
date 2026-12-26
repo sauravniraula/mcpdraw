@@ -192,9 +192,17 @@ export async function newSpace() {
 /** Rust asks. Tabs with unsaved edits stay open without a file, as when a folder goes to the trash. */
 async function remove(id: string) {
   const folder = find(id)?.folder, unsaved = !!folder && useDocs.getState().docs.some((d) => d.dirty && d.path && rebase(d.path, folder, folder) !== null)
-  if (!(await window.api.spaces!.remove(id, unsaved))) return
+  if (await window.api.spaces!.remove(id, unsaved)) await removed(folder)
+}
+async function removed(folder?: string | null) {
   if (folder) detach(folder)
   await refreshSpaces()
+}
+/** The same for an AI app, which was asked by the person, so nobody asks again. */
+export async function trash(id: string) {
+  const folder = find(id)?.folder
+  await window.api.mcpRemoveWorkspace(id)
+  await removed(folder)
 }
 
 /** The workspace a file is in. One that was moved into a folder of another is the inner one. */

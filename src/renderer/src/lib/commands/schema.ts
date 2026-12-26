@@ -25,6 +25,8 @@ export interface Traits {
   look?: boolean
   /** Works with a document, but does not change it, such as saving it. */
   keeps?: boolean
+  /** Looks at the roles of the person by itself, because it is not about what is in a workspace. */
+  roles?: boolean
   /** What is different in the browser. False leaves the command out there. */
   web?: false | { description?: string; inputSchema?: Schema }
 }

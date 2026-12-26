@@ -15,7 +15,7 @@ const MODERN = '2026-07-28'
 const tool = (name: string, readOnly: boolean, look = readOnly): McpToolInfo => ({ name, description: `About ${name}`, inputSchema: { type: 'object' }, readOnly, look })
 const TOOLS = [tool(GUIDE, true), tool('see', true), tool('open', false, true), tool('change', false)]
 /** The hub of a person with tools made for the test, and less patience if asked for. */
-const prepare = (who: Person, { limit = 120_000, workspace = who.workspace.id } = {}) => runInDurableObject(hubOf(who, workspace), (hub) => { hub.tools = TOOLS; hub.limit = limit })
+const prepare = (who: Person, { limit = 120_000 } = {}) => runInDurableObject(hubOf(who), (hub) => { hub.tools = TOOLS; hub.limit = limit })
 const namesOf = async (token: string) => ((await ask(token, 'tools/list')).result.tools as McpToolInfo[]).map((t) => t.name)
 const setRole = async (owner: Person, who: Person, role: Role) => {
   const id = await env.DB.prepare('SELECT id FROM member WHERE organizationId = ? AND userId = ?').bind(owner.workspace.id, who.user.id).first<string>('id')
@@ -153,7 +153,7 @@ describe('the protocol', () => {
     expect([prompts.length, prompts[0].name, prompts[0].arguments[0].required]).toEqual([1, 'design_board', false])
     const get = async (given: unknown) => (await ask(app.access_token, 'prompts/get', { name: 'design_board', arguments: given }))
     // Without a tab nobody has the guide.
-    expect((await get({})).error).toMatchObject({ code: -32603, message: expect.stringContaining(`${APP}/w/${ada.workspace.id}`) })
+    expect((await get({})).error).toMatchObject({ code: -32603, message: expect.stringContaining(`${APP}/app`) })
     await openTab(ada, (c) => ({ result: `# Guide of ${c.args.topic}` }))
     const wish = (await get({ request: ' A sign-up flow ' })).result.messages[0]
     expect([wish.role, wish.content.text]).toEqual(['user', '# Guide of all\n\n---\n\nFollow this guide and make this in Openpleat:\n\nA sign-up flow'])
@@ -178,9 +178,9 @@ describe('what an app may do', () => {
   it('is the smaller of its access and the role of the person right now', async () => {
     const ada = await person(), bob = await person('Bob')
     await join(ada, bob, 'member')
-    const workspace = ada.workspace.id, app = await connect(bob, 'edit', workspace), look = await connect(bob, 'read', workspace)
-    await prepare(bob, { workspace })
-    const tab = await openTab(bob, undefined, { workspace }), all = TOOLS.map((t) => t.name), reading = [GUIDE, 'see', 'open']
+    const workspace = ada.workspace.id, app = await connect(bob, 'edit', [workspace]), look = await connect(bob, 'read', [workspace])
+    await prepare(bob)
+    const tab = await openTab(bob, undefined), all = TOOLS.map((t) => t.name), reading = [GUIDE, 'see', 'open']
     expect([await namesOf(app.access_token), await namesOf(look.access_token)]).toEqual([all, reading])
     expect((await ask(app.access_token, 'tools/list')).result.tools[3]).toEqual({ name: 'change', description: 'About change', inputSchema: { type: 'object' }, annotations: { readOnlyHint: false } })
     expect(await call(app.access_token, 'change')).toEqual({ text: '{}', isError: false })
@@ -210,7 +210,7 @@ describe('tabs', () => {
     await prepare(ada)
     const tab = await openTab(ada, () => null), all = Array.from({ length: 20 }, (_, n) => ask(app.access_token, 'tools/call', { name: 'see', arguments: { n } }))
     await until(() => tab.calls.length === 20)
-    expect(tab.calls[0]).toEqual({ type: 'call', id: expect.any(String), name: 'see', args: { n: expect.any(Number) }, app: 'Test app' })
+    expect(tab.calls[0]).toEqual({ type: 'call', id: expect.any(String), name: 'see', args: { n: expect.any(Number) }, app: 'Test app', spaces: [ada.workspace.id] })
     for (const c of tab.calls.toReversed()) tab.send({ type: 'reply', id: c.id, result: c.args.n })
     expect((await Promise.all(all)).map((r) => r.result.content[0].text)).toEqual(all.map((_, n) => String(n)))
     const answers: [{ result?: unknown; error?: string }, unknown][] = [
@@ -254,18 +254,17 @@ describe('tabs', () => {
   })
 
   it('are named when there is none', async () => {
-    const ada = await person(), app = await connect(ada), none = { text: `This workspace is not open in a browser. Ask the person to open ${APP}/w/${ada.workspace.id} and try again.`, isError: true }
+    const ada = await person(), app = await connect(ada), none = { text: `Openpleat is not open in a browser. Ask the person to open ${APP}/app and try again.`, isError: true }
     await prepare(ada)
     expect(await call(app.access_token, 'see')).toEqual(none)
     // One that has not said hello is not ready.
     const silent = (await upgrade(ada)).webSocket!
     silent.accept()
     expect(await call(app.access_token, 'see')).toEqual(none)
-    // Neither is one that is open in another workspace, or that of someone else.
+    // Neither is one of someone else, also when that person is in the same workspace.
     const bob = await person('Bob')
     await join(ada, bob, 'member')
-    const other = await openTab(bob, undefined, { workspace: ada.workspace.id })
-    await openTab(bob)
+    const other = await openTab(bob)
     expect(await call(app.access_token, 'see')).toEqual(none)
     expect(other.calls).toEqual([])
   })
@@ -333,11 +332,10 @@ describe('tabs', () => {
 
 describe('the connection of a tab', () => {
   it('is only for the person, in the browser, on our own page', async () => {
-    const ada = await person(), eve = await person('Eve'), app = await connect(ada), path = `/api/v1/w/${ada.workspace.id}/mcp`
+    const ada = await person(), eve = await person('Eve'), app = await connect(ada), path = '/api/v1/hub'
     const session = await env.DB.prepare('SELECT token FROM session WHERE userId = ?').bind(ada.user.id).first<string>('token')
     expect((await ada.fetch(path)).status).toBe(400)
-    for (const origin of ['https://evil.example', 'null', '']) expect([origin, (await upgrade(ada, ada.workspace.id, { origin })).status]).toEqual([origin, 403])
-    expect((await upgrade(eve, ada.workspace.id)).status).toBe(404)
+    for (const origin of ['https://evil.example', 'null', '']) expect([origin, (await upgrade(ada, { origin })).status]).toEqual([origin, 403])
     for (const [token, status] of [[session, 403], [app.access_token, 401]] as const) expect((await send(path, { headers: { upgrade: 'websocket', origin: APP, authorization: `Bearer ${token}` } })).status).toBe(status)
     expect((await send(path, { headers: { upgrade: 'websocket', origin: APP } })).status).toBe(401)
     // What a client claims about itself does not reach the hub.
@@ -351,9 +349,9 @@ describe('the connection of a tab', () => {
 
 describe('nothing goes on', () => {
   /** A call that is running while something is taken away. Gives what the app hears once the tab has answered. */
-  async function during(who: Person, token: string, workspace: string, what: () => Promise<unknown>) {
-    await prepare(who, { workspace })
-    const tab = await openTab(who, () => null, { workspace }), asked = call(token, 'see')
+  async function during(who: Person, token: string, what: () => Promise<unknown>) {
+    await prepare(who)
+    const tab = await openTab(who, () => null), asked = call(token, 'see')
     await until(() => tab.calls.length === 1)
     await what()
     tab.send({ type: 'reply', id: tab.calls[0].id, result: 'private' })
@@ -362,23 +360,23 @@ describe('nothing goes on', () => {
 
   it('to an app that was disconnected while a call was running', async () => {
     const ada = await person(), app = await connect(ada)
-    const heard = await during(ada, app.access_token, ada.workspace.id, () => ada.fetch(`/api/v1/mcp/apps/${app.grant}`, { method: 'DELETE' }))
-    expect([heard.isError, heard.text]).toEqual([true, expect.stringContaining('not connected to the workspace any more')])
+    const heard = await during(ada, app.access_token, () => ada.fetch(`/api/v1/mcp/apps/${app.grant}`, { method: 'DELETE' }))
+    expect([heard.isError, heard.text]).toEqual([true, expect.stringContaining('not connected any more')])
     expect((await rpc(app.access_token, 'tools/list')).status).toBe(401)
   })
 
   it('to an app of someone who was removed while a call was running', async () => {
     const ada = await person(), bob = await person('Bob'), workspace = ada.workspace.id
     await join(ada, bob, 'member')
-    const app = await connect(bob, 'edit', workspace)
-    const heard = await during(bob, app.access_token, workspace, () => post(ada, '/api/auth/organization/remove-member', { organizationId: workspace, memberIdOrEmail: bob.user.email }))
+    const app = await connect(bob, 'edit', [workspace])
+    const heard = await during(bob, app.access_token, () => post(ada, '/api/auth/organization/remove-member', { organizationId: workspace, memberIdOrEmail: bob.user.email }))
     expect(heard.text).not.toContain('private')
     expect((await rpc(app.access_token, 'tools/list')).status).toBe(401)
   })
 
   it('but a new token in the meantime does no harm', async () => {
     const ada = await person(), app = await connect(ada)
-    expect(await during(ada, app.access_token, ada.workspace.id, async () => (await refresh(app.client, app.refresh_token)).json<Tokens>())).toEqual({ text: 'private', isError: false })
+    expect(await during(ada, app.access_token, async () => (await refresh(app.client, app.refresh_token)).json<Tokens>())).toEqual({ text: 'private', isError: false })
   })
 
   it('in a tab that was signed out', async () => {
@@ -390,6 +388,83 @@ describe('nothing goes on', () => {
     expect((await call(app.access_token, 'see')).text).toContain('not open in a browser')
     await until(() => tab.code !== null)
     expect([tab.code, tab.calls.length]).toEqual([CLOSE.signedOut, 1])
+  })
+})
+
+describe('several workspaces', () => {
+  const another = async (who: Person, name: string) => (await (await post(who, '/api/auth/organization/create', { name, slug: crypto.randomUUID() })).json<{ id: string }>()).id
+  const put = (who: Person, grant: string, workspaces: unknown) => who.fetch(`/api/v1/mcp/apps/${grant}`, { method: 'PUT', body: JSON.stringify({ workspaces }), headers: { 'content-type': 'application/json' } })
+  const spacesOf = async (token: string, tab: Awaited<ReturnType<typeof openTab>>) => { const r = await call(token, 'see'); return r.isError ? r.text : tab.calls.at(-1)!.spaces.toSorted() }
+
+  it('go along with every call: those that were chosen, or all, also later ones', async () => {
+    const ada = await person(), a = ada.workspace.id, b = await another(ada, 'Second'), c = await another(ada, 'Third')
+    const some = await connect(ada, 'edit', [a, b]), all = await connect(ada, 'edit', 'all')
+    await prepare(ada)
+    const tab = await openTab(ada)
+    expect(await spacesOf(some.access_token, tab)).toEqual([a, b].toSorted())
+    expect(await spacesOf(all.access_token, tab)).toEqual([a, b, c].toSorted())
+    const d = await another(ada, 'Fourth')
+    expect(await spacesOf(some.access_token, tab)).toEqual([a, b].toSorted())
+    expect(await spacesOf(all.access_token, tab)).toEqual([a, b, c, d].toSorted())
+    expect((await appsOf(ada)).map((x) => (x.workspaces === 'all' ? 'all' : x.workspaces.toSorted())).toSorted()).toEqual([[a, b].toSorted(), 'all'].toSorted())
+  })
+
+  it('can be changed by the person while the app is connected, and only to their own', async () => {
+    const ada = await person(), eve = await person('Eve'), a = ada.workspace.id, b = await another(ada, 'Second'), app = await connect(ada)
+    await prepare(ada)
+    const tab = await openTab(ada)
+    expect((await put(ada, app.grant, [a, b])).status).toBe(204)
+    expect(await spacesOf(app.access_token, tab)).toEqual([a, b].toSorted())
+    for (const [who, what, status] of [[ada, [a, eve.workspace.id], 404], [ada, [], 400], [ada, 'some', 400], [ada, [7], 400], [eve, [eve.workspace.id], 404], [eve, 'all', 404]] as const) expect([what, (await put(who, app.grant, what)).status]).toEqual([what, status])
+    expect(await spacesOf(app.access_token, tab)).toEqual([a, b].toSorted())
+    expect((await put(ada, app.grant, 'all')).status).toBe(204)
+    expect((await put(ada, app.grant, [b])).status).toBe(204)
+    expect(await spacesOf(app.access_token, tab)).toEqual([b])
+    // Neither the app nor another page can do it.
+    const headers = { 'content-type': 'application/json', authorization: `Bearer ${app.access_token}` }
+    expect([401, 403]).toContain((await send(`/api/v1/mcp/apps/${app.grant}`, { method: 'PUT', body: '{"workspaces":"all"}', headers })).status)
+    expect((await ada.fetch(`/api/v1/mcp/apps/${app.grant}`, { method: 'PUT', body: '{"workspaces":"all"}', headers: { 'content-type': 'application/json', origin: 'https://evil.example' } })).status).toBe(403)
+  })
+
+  it('end one by one, and the access with the last', async () => {
+    const ada = await person(), bob = await person('Bob'), a = ada.workspace.id
+    await join(ada, bob, 'viewer')
+    const both = await connect(bob, 'edit', [a, bob.workspace.id]), all = await connect(bob, 'edit', 'all'), one = await connect(bob, 'edit', [a])
+    await prepare(bob)
+    const tab = await openTab(bob)
+    // A role in one says nothing about the other. The tab knows which one a call is about.
+    expect([await namesOf(one.access_token), await namesOf(both.access_token)].map((n) => n.includes('change'))).toEqual([false, true])
+    // One is taken away while a call runs: the answer could be about it.
+    const slow = await openTab(bob, () => null), asked = call(both.access_token, 'see')
+    await until(() => slow.calls.length === 1)
+    await post(ada, '/api/auth/organization/remove-member', { organizationId: a, memberIdOrEmail: bob.user.email })
+    slow.send({ type: 'reply', id: slow.calls[0].id, result: 'private' })
+    const heard = await asked
+    expect([heard.isError, heard.text]).toEqual([true, expect.stringContaining('changed which workspaces')])
+    slow.ws.close(1000)
+    await until(async () => (await call(both.access_token, 'see')).isError === false)
+    expect([await spacesOf(both.access_token, tab), await spacesOf(all.access_token, tab), await works(one.access_token)]).toEqual([[bob.workspace.id], [bob.workspace.id], false])
+    await join(ada, bob, 'member')
+    expect([await spacesOf(both.access_token, tab), await spacesOf(all.access_token, tab)]).toEqual([[bob.workspace.id], [a, bob.workspace.id].toSorted()])
+  })
+
+  it('that an app makes are its own, and no others that a tab names', async () => {
+    const ada = await person(), b = await another(ada, 'Before'), app = await connect(ada), tools = [...TOOLS, tool('change_workspaces', false)]
+    await new Promise((r) => setTimeout(r, 5))
+    await runInDurableObject(hubOf(ada), (hub) => { hub.tools = tools })
+    let answer: { result?: unknown; error?: string } = { result: { id: b } }
+    const tab = await openTab(ada, (c) => (c.name === 'change_workspaces' ? answer : { result: 1 })), create = () => call(app.access_token, 'change_workspaces', { action: 'create', name: 'New' })
+    await create()
+    expect(await spacesOf(app.access_token, tab)).toEqual([ada.workspace.id])
+    let made = ''
+    const maker = await openTab(ada, (c) => { if (c.name !== 'change_workspaces') return { result: 1 }; void another(ada, 'New').then((id) => { made = id; maker.send({ type: 'reply', id: c.id, result: { id } }) }); return null })
+    await create()
+    expect(await spacesOf(app.access_token, maker)).toEqual([ada.workspace.id, made].toSorted())
+    // Deleting the last one ends the access, and the app still hears that it is done.
+    await put(ada, app.grant, [made])
+    const eraser = await openTab(ada, (c) => { void post(ada, '/api/auth/organization/delete', { organizationId: made }).then(() => eraser.send({ type: 'reply', id: c.id, result: { deleted: made } })); return null })
+    expect(await call(app.access_token, 'change_workspaces', { action: 'delete' })).toEqual({ text: JSON.stringify({ deleted: made }), isError: false })
+    expect(await works(app.access_token)).toBe(false)
   })
 })
 

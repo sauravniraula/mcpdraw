@@ -300,7 +300,7 @@ export function createWebApi({ user, workspaces, open: first }: { user: CloudUse
     mcpStatus: async () => mcp, onMcpStatus: never, onMcpApproval: never,
     mcpSetEnabled: noMcp, mcpSetAlwaysOn: noMcp, mcpSetPort: noMcp, mcpDisconnect: noMcp, mcpApprovalReply: noMcp,
     // The tools run here too: see mcp.ts. `runCommand` has checked that the path is in the workspace of the app.
-    mcpSetLibrary: noMcp,
+    mcpSetLibrary: noMcp, mcpRemoveWorkspace: noMcp,
     mcpOpenPath: async (path) => of(path).openNamed(path),
     mcpReadFile: async (path) => of(path).readPicture(path),
     mcpAddFont: async (path) => { const s = of(path); return s.addFont(await s.readFont(path) as Uint8Array<ArrayBuffer>) },

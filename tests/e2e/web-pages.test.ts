@@ -309,7 +309,7 @@ test('a computer is connected only by a deliberate click', async ({ cloud, page 
 const ASK = `/connect?response_type=code&client_id=abc&redirect_uri=${encodeURIComponent('http://127.0.0.1:5123/callback')}&state=a%2Bb&code_challenge=x&code_challenge_method=S256`
 const refused = (code: string, message: string, status = 400): Answer => ({ status, json: { error: { code, message } } })
 
-test('an AI app is connected only by a deliberate click, to one workspace', async ({ cloud, page }) => {
+test('an AI app is connected only by a deliberate click, to the workspaces that are ticked', async ({ cloud, page }) => {
   await cloud.goto(ASK)
   await expect(heading(page, 'Sign in')).toBeVisible()
   await expect(page.getByText('Then you can decide about the app that wants to connect.')).toBeVisible()
@@ -337,19 +337,26 @@ test('an AI app is connected only by a deliberate click, to one workspace', asyn
   const [a, b] = [(await allow.boundingBox())!, (await deny.boundingBox())!]
   expect(a.width).toBeCloseTo(b.width, 0)
 
-  // As a viewer nothing but looking can be allowed.
+  // All of them are ticked at first, and each can be taken away.
   const edit = page.getByRole('radio', { name: 'Read and change' }), view = page.getByRole('radio', { name: 'Only read' }), can = page.locator('.allows')
-  await expect(page.getByLabel('Workspace')).toHaveValue('w1')
+  const every = page.getByRole('checkbox', { name: /^All my workspaces/ }), studio = page.getByRole('checkbox', { name: 'Studio' }), client = page.getByRole('checkbox', { name: 'Client work' })
+  for (const box of [every, studio, client]) await expect(box).toBeChecked()
   await expect(edit).toBeChecked()
-  await expect(can).toContainText('Read, change and export everything in Studio, make new files, and put files in the trash')
-  await expect(can).toContainText('It can’t open your other workspaces, invite people or change your account.')
+  await expect(can).toContainText('Read, change and export everything in all your workspaces, make new files, and put files in the trash')
+  await expect(can).toContainText('Make workspaces, and rename or delete those you own')
+  await expect(can).toContainText('It can’t invite people or change your account.')
+  await expect(page.getByRole('radiogroup', { name: 'Access' })).toHaveAccessibleDescription('You can only view Client work, so the app can only read there.')
   await shot(page, 'connect')
-  await page.getByLabel('Workspace').selectOption('Client work')
+  await studio.uncheck()
+  await expect(every).not.toBeChecked()
+  await expect(can).toContainText('It can’t open your other workspaces, invite people or change your account.')
   await expect(edit).toBeDisabled()
   await expect(view).toBeChecked()
-  await expect(page.getByRole('radiogroup', { name: 'Access' })).toHaveAccessibleDescription('You are a viewer in Client work, so the app can only read there.')
+  await expect(page.getByRole('radiogroup', { name: 'Access' })).toHaveAccessibleDescription('You can only view Client work, so the app can only read there.')
   await shot(page, 'connect-viewer')
-  await page.getByLabel('Workspace').selectOption('Studio')
+  await client.uncheck()
+  await expect(allow).toBeDisabled()
+  await studio.check()
   await expect(edit).toBeChecked()
   await edit.focus()
   await page.keyboard.press('ArrowRight')
@@ -370,8 +377,8 @@ test('an AI app is connected only by a deliberate click, to one workspace', asyn
   await expect(heading(page, 'The app is connected')).toBeVisible()
   await shot(page, 'connect-done')
   await expect.poll(() => back).toEqual(['http://127.0.0.1:5123/callback?code=c1&state=a%2Bb'])
-  expect(cloud.sent('/mcp/decide')).toEqual([{ query: ASK.slice('/connect?'.length), allow: true, workspace: 'w1', access: 'read' }])
-  await expect(page.getByRole('link', { name: 'Open Studio' })).toHaveAttribute('href', '/w/w1')
+  expect(cloud.sent('/mcp/decide')).toEqual([{ query: ASK.slice('/connect?'.length), allow: true, workspaces: ['w1'], access: 'read' }])
+  await expect(page.getByRole('link', { name: 'Open Openpleat' })).toHaveAttribute('href', '/w/w1')
   await expect(page.getByRole('link', { name: 'go back to it' })).toHaveAttribute('href', 'http://127.0.0.1:5123/callback?code=c1&state=a%2Bb')
 })
 
@@ -381,13 +388,9 @@ test('an AI app is denied, and a website gets its answer', async ({ cloud, page 
   cloud.on['/mcp/decide'] = (body) => ({ json: { to: `https://claude.ai/back?${body.allow ? 'code=c1' : 'error=access_denied'}` } })
   await page.route('https://claude.ai/**', (route) => route.fulfill({ contentType: 'text/html', body: '<h1>Claude</h1>' }))
   const site = ASK.replace(encodeURIComponent('http://127.0.0.1:5123/callback'), encodeURIComponent('https://claude.ai/back'))
-  // The workspace that was open last is chosen.
-  await cloud.goto('/w/w2')
-  await expect(heading(page, 'Client work')).toBeVisible()
   await cloud.goto(site)
   await expect(page.locator('.facts')).toContainText('A website, not this computer')
   await expect(page.locator('.caution')).toContainText('and trust claude.ai')
-  await expect(page.getByLabel('Workspace')).toHaveValue('w2')
   await page.getByRole('button', { name: 'Don’t allow' }).click()
   await expect(heading(page, 'Claude')).toBeVisible()
   expect(page.url()).toBe('https://claude.ai/back?error=access_denied')
@@ -591,12 +594,21 @@ test('the account: name, password, Google and devices', async ({ cloud }) => {
 })
 
 test('the account lists AI apps, disconnects them at once, and says how to connect one', async ({ cloud, page }) => {
-  let list = [{ id: 'g1', name: 'Claude <b>Code</b>', host: '127.0.0.1', workspace: 'w1', access: 'edit', created: 1, used: Date.now() - 3 * 60 * 60_000 }, { id: 'g2', name: 'Cursor', host: 'cursor', workspace: 'w2', access: 'read', created: 1, used: null }]
+  let list = [{ id: 'g1', name: 'Claude <b>Code</b>', host: '127.0.0.1', workspaces: ['w1'] as string[] | 'all', access: 'edit', created: 1, used: Date.now() - 3 * 60 * 60_000 }, { id: 'g2', name: 'Cursor', host: 'cursor', workspaces: ['w2'], access: 'read', created: 1, used: null }]
   cloud.on['/mcp/apps'] = () => ({ json: list })
   const account = await openAccount(cloud, ['credential']), apps = account.getByRole('region', { name: 'Connected AI apps' })
   await expect(apps.getByRole('listitem')).toHaveText([/Claude <b>Code<\/b>.*Studio, reads and changes\. Used 3 hours ago/, /Cursor.*Client work, only reads\. Not used yet/])
   await apps.scrollIntoViewIfNeeded()
   await shot(page, 'apps')
+  // Other workspaces for an app that is connected.
+  cloud.on['/mcp/apps/g1'] = (body) => { list = [{ ...list[0], workspaces: body.workspaces as string[] }, list[1]]; return { json: null } }
+  await apps.getByRole('button', { name: 'Workspaces of Claude <b>Code</b>' }).click()
+  await expect(apps.getByRole('checkbox', { name: 'Studio' })).toBeChecked()
+  await apps.getByRole('checkbox', { name: 'Client work' }).check()
+  await shot(page, 'apps-workspaces')
+  await apps.getByRole('button', { name: 'Save' }).click()
+  await expect(apps.locator('.app-list > li').first()).toContainText('Studio and Client work, reads and changes')
+  expect(cloud.sent('/mcp/apps/g1')).toEqual([{ workspaces: ['w1', 'w2'] }])
   // It was disconnected elsewhere meanwhile: the list is right again, and says why nothing was done.
   cloud.on['/mcp/apps/g2'] = () => { list = list.slice(0, 1); return refused('not-found', 'This app is not connected any more.', 404) }
   await apps.getByRole('button', { name: 'Disconnect Cursor from Client work' }).click()
