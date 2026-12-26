@@ -2,6 +2,7 @@ import type { Board } from '../../canvas/board'
 import { groupPaths, type El, type Page } from '../../canvas/model'
 import { useDocs, type CanvasDoc, type Doc, type TextDoc } from '../docs'
 import { list, text } from './schema'
+import { docIn, scopeOf, stays } from './scope'
 
 /** Finding documents, pages, elements and folders, with errors that tell the caller what to do instead. */
 
@@ -10,10 +11,11 @@ export const PAGE = text('Id or name of a page of the board. Left out, it is the
 export const IDS = list('Ids of elements or folders. A folder stands for everything in it.', { type: 'string' }, 1, 10_000)
 
 export function docOf(id?: string): Doc {
-  const { docs, active } = useDocs.getState(), d = docs.find((x) => x.id === (id ?? active))
-  if (d) return d
-  if (!docs.length) throw new Error('No document is open. Use create_document or open_document first.')
-  throw new Error(`document: no open document has the id "${id}". Open documents: ${docs.map((x) => `${x.id} (${x.name})`).join(', ')}.`)
+  if (!window.api.web) return docIn(scopeOf(null), id)
+  // On the web `runCommand` has filled in the id and checked that it is one of the workspace, so this can only be a tab that was closed or moved since.
+  const d = useDocs.getState().docs.find((x) => x.id === id)
+  if (!d) throw new Error('The document was closed in the meantime.')
+  return stays(d)
 }
 export function boardOf(id?: string): CanvasDoc {
   const d = docOf(id)

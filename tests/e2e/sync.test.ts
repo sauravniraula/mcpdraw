@@ -42,30 +42,21 @@ test('signing in shows the code to compare and ends in the list of workspaces', 
   await app.setSync({ code: undefined, link: undefined, ...inside })
   await expect(button(app)).toHaveAccessibleName('Sync: up to date')
   await button(app).click()
-  await expect(dialog).toContainText('Last synced 3 minutes ago.')
+  await expect(dialog).toContainText('last synced 3 minutes ago.')
   await expect(dialog).toContainText('mira@example.com')
   expect(app.syncCalls).toEqual(['signIn', 'cancelSignIn', 'signIn'])
 })
 
-test('keeps chosen workspaces on this computer, syncs now and signs out', async ({ app }) => {
-  const dialog = await open(app, inside)
-  const studio = dialog.getByRole('switch', { name: 'Keep Studio on this computer' }), work = dialog.getByRole('switch', { name: 'Keep Client <b>work</b> on this computer' })
-  await expect(studio).toBeChecked()
-  await expect(studio).toHaveAccessibleDescription('~/Documents/Openpleat/Studio')
-  await expect(work).not.toBeChecked()
-  // Two changes at once are both made.
-  await work.click()
-  await studio.click()
-  await expect(work).toBeChecked()
-  await expect(work).toHaveAccessibleDescription(/View only\. What you change here is not sent\./)
-  await expect(studio).not.toBeChecked()
-  await expect(studio).toHaveAccessibleDescription('Not synced any more. The folder is still there.')
+test('leaves the workspaces to the sidebar, syncs now and signs out', async ({ app }) => {
+  const dialog = await open(app, { ...inside, lastSynced: null })
+  await expect(dialog.getByRole('region', { name: 'On this computer' })).toContainText('1 workspace, not synced yet. To add or remove one, use the list in the sidebar.')
+  await expect(dialog.getByRole('switch')).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Sync now' }).click()
-  await expect(dialog).toContainText('Last synced just now.')
+  await expect(dialog).toContainText('1 workspace, last synced just now.')
   await expect(dialog).toContainText('Your files stay on this computer.')
   await dialog.getByRole('button', { name: 'Sign out' }).click()
   await expect(dialog.getByRole('button', { name: 'Sign in' })).toBeVisible()
-  expect(app.syncCalls).toEqual(['setWorkspace b true', 'setWorkspace a false', 'now', 'signOut'])
+  expect(app.syncCalls).toEqual(['now', 'signOut'])
 })
 
 test('says what is wrong in words and by shape', async ({ app }) => {

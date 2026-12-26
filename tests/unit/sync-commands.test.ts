@@ -9,13 +9,13 @@ const OUT = status({ state: 'signed-out', user: null, lastSynced: null, workspac
 function setUp(first: SyncStatus | null) {
   let tell: (s: SyncStatus) => void = () => {}
   const off = vi.fn(), sync = first && {
-    status: async () => first, now: vi.fn(async () => status({ state: 'syncing' })), setWorkspace: vi.fn(async () => status()),
+    status: async () => first, now: vi.fn(async () => status({ state: 'syncing' })),
     onStatus: (cb: typeof tell) => { tell = cb; return off }
   }
   vi.stubGlobal('window', { api: sync ? { sync } : {} })
   return { sync: sync!, off, tell: (s: SyncStatus) => tell(s) }
 }
-const call = (name: string, args: object = {}) => syncCommands.find((c) => c.name === name)!.run(args as never) as Promise<Record<string, unknown>>
+const call = (name: string, args: object = {}) => syncCommands.find((c) => c.name === name)!.run(args as never, {} as never) as Promise<Record<string, unknown>>
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 describe('the sync tools', () => {
@@ -29,10 +29,9 @@ describe('the sync tools', () => {
   it('refuse without a person or without sync', async () => {
     const { sync } = setUp(OUT)
     await expect(call('sync_now')).rejects.toThrow('Nobody is signed in')
-    await expect(call('set_workspace_sync', { workspace: 'w1', on: true })).rejects.toThrow('Nobody is signed in')
     expect(sync.now).not.toHaveBeenCalled()
     setUp(null)
-    for (const [name, args] of [['get_sync_status', {}], ['sync_now', {}], ['set_workspace_sync', { workspace: 'w1', on: true }]] as const) await expect(call(name, args)).rejects.toThrow('There is no sync here')
+    for (const [name, args] of [['get_sync_status', {}], ['sync_now', {}]] as const) await expect(call(name, args)).rejects.toThrow('There is no sync here')
   })
 
   it('wait until a run is over', async () => {
@@ -53,14 +52,5 @@ describe('the sync tools', () => {
     await vi.advanceTimersByTimeAsync(90_000)
     expect(await long).toMatchObject({ state: 'syncing' })
     expect(slow.off).toHaveBeenCalled()
-  })
-
-  it('switch a workspace by id or name', async () => {
-    const { sync } = setUp(status())
-    await call('set_workspace_sync', { workspace: 'Team', on: false })
-    await call('set_workspace_sync', { workspace: 'w2', on: true })
-    expect(sync.setWorkspace.mock.calls).toEqual([['w1', false], ['w2', true]])
-    await expect(call('set_workspace_sync', { workspace: 'Same', on: true })).rejects.toThrow('Several workspaces')
-    await expect(call('set_workspace_sync', { workspace: 'nope', on: true })).rejects.toThrow('no workspace "nope"')
   })
 })

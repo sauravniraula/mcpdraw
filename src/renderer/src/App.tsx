@@ -2,7 +2,7 @@ import { Check, ChevronDown, Download, FolderOpen, Layers, Monitor, Moon, PanelL
 import { Component, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { create } from 'zustand'
 import { APP_NAME, kindFromName, type DocKind, type ExportFormat, type McpStatus, type MenuCommand } from '../../shared/api'
-import { canEdit, type SyncStatus } from '../../shared/cloud'
+import { canEdit, canManage } from '../../shared/cloud'
 import { CanvasView } from './canvas/CanvasView'
 import { DocumentEditor, editorHistory } from './components/DocumentEditor'
 import { Mark } from './components/Art'
@@ -13,16 +13,21 @@ import { McpSettings } from './components/McpSettings'
 import { PanelEdge } from './components/PanelEdge'
 import { Presence } from './components/Presence'
 import { RecentFiles } from './components/RecentFiles'
+import { SpaceQuestions } from './components/SpaceQuestions'
+import { Spaces } from './components/Spaces'
 import { StartTiles } from './components/StartTiles'
 import { Sync } from './components/Sync'
 import { SyncButton } from './components/SyncButton'
 import { Tooltip } from './components/Tooltip'
 import { Workspace } from './components/Workspace'
-import { activate, activeDoc, closeAll, closeDoc, exportDoc, setAutoSave, openDialog, openDropped, openFile, openRecent, saveDoc, setText, toast as notify, useDocs, type Doc } from './lib/docs'
+import { activate, activeDoc, closeAll, closeDoc, exportDoc, setAutoSave, openDialog, openDropped, openFile, openRecent, saveDoc, setText, spaceOf, toast as notify, useDocs, type Doc } from './lib/docs'
 import { togglePanel, usePanels, visible } from './lib/panels'
 import { loadRecent, useRecent } from './lib/recent'
+import { InSpace, useSpaces } from './lib/spaces'
+import { newSpace } from './lib/spaces-host'
+import { useSync } from './lib/sync'
 import { setTheme, THEMES, useTheme, type Theme } from './lib/theme'
-import { attempt, changeLibrary, createDoc, toggleSidebar, useWorkspace } from './lib/workspace'
+import { attempt, createDoc, toggleSidebar, useWorkspace } from './lib/workspace'
 
 const KINDS: [kind: DocKind, title: string, text: string, shortcut: string][] = [
   ['canvas', 'Canvas', 'Edgeless board for shapes, drawing and documents', 'N'],
@@ -32,8 +37,6 @@ const KINDS: [kind: DocKind, title: string, text: string, shortcut: string][] = 
 
 /** Whether the MCP settings are open, and what the server last said about itself. */
 const useMcp = create<{ open: boolean; status: McpStatus | null }>(() => ({ open: false, status: null }))
-/** The same for the sync with the cloud, which only the desktop app has. */
-const useSync = create<{ open: boolean; status: SyncStatus | null }>(() => ({ open: false, status: null }))
 
 /** Menu undo goes to the focused editor or input; otherwise to the active board. */
 function history(cmd: 'undo' | 'redo') {
@@ -58,7 +61,7 @@ function run(cmd: MenuCommand) {
     case 'undo': case 'redo': return history(cmd)
     case 'toggle-sidebar': return toggleSidebar()
     case 'toggle-layers': case 'toggle-properties': dropFocus(); return togglePanel(cmd === 'toggle-layers' ? 'layers' : 'properties')
-    case 'change-library': return void attempt(changeLibrary())
+    case 'new-workspace': return void (window.api.spaces && attempt(newSpace()))
     case 'mcp-settings': return useMcp.setState({ open: true })
     case 'theme-system': case 'theme-light': case 'theme-dark': return setTheme(cmd.slice(6) as Theme)
   }
@@ -97,7 +100,7 @@ export type Item = [label: string, run: () => void, shortcut?: string, icon?: Re
  * A null item draws a line. `items` is read when the menu opens, because the board selection changes without rendering the
  * shell. `text` is shown instead of an icon.
  */
-export function Menu({ label, icon: Icon, text, items, disabled, wide }: { label: string; icon?: typeof Plus; text?: string; items: () => (Item | null)[]; disabled?: boolean; wide?: boolean }) {
+export function Menu({ label, icon: Icon, text, face, items, disabled, wide }: { label: string; icon?: typeof Plus; text?: string; /** A person instead of an icon. */ face?: ReactNode; items: () => (Item | null)[]; disabled?: boolean; wide?: boolean }) {
   const [open, setOpen] = useState<'first' | 'last' | 'pointer' | null>(null)
   const ref = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -148,7 +151,7 @@ export function Menu({ label, icon: Icon, text, items, disabled, wide }: { label
         aria-label={label} title={label} aria-haspopup="menu" aria-expanded={!!open} aria-disabled={disabled}
         onMouseDown={(e) => e.preventDefault()} onClick={(e) => (open ? close() : show(e.detail ? 'pointer' : 'first'))}
         className={wide ? 'button' : text ? 'menu-text' : undefined}
-      >{Icon && <Icon size={wide ? 15 : 16} />}{text ? <span>{text}</span> : wide && label}{(wide || text) && <ChevronDown className="caret" size={13} />}</button>
+      >{face}{Icon && <Icon size={wide ? 15 : 16} />}{text ? <span>{text}</span> : wide && label}{(wide || text) && <ChevronDown className="caret" size={13} />}</button>
       {open && (
         <div role="menu" className={end ? 'end' : ''} aria-label={label} tabIndex={-1} ref={list}>
           {items().map((item, i) => {
@@ -189,6 +192,9 @@ const themeItems = (): Item[] => THEMES.map((t) => {
 
 function Tabs({ docs, active }: { docs: Doc[]; active: string | null }) {
   const list = useRef<HTMLDivElement>(null)
+  const spaces = useSpaces()
+  /** The name of the workspace a document is in, when that is not the open one. */
+  const elsewhere = (d: Doc) => { const id = spaceOf(d); return id && id !== spaces.open ? spaces.list.find((s) => s.id === id)?.name : undefined }
   const name = docs.find((d) => d.id === active)?.name
   const selected = () => list.current?.querySelector<HTMLElement>('[aria-selected=true]')
   /** Marks the edges that have more tabs behind them, so CSS can fade them. */
@@ -223,18 +229,18 @@ function Tabs({ docs, active }: { docs: Doc[]; active: string | null }) {
   }
   return (
     <div role="tablist" aria-label="Open documents" ref={list} onScroll={markEdges} onWheel={(e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY }}>
-      {docs.map((d, i) => (
+      {docs.map((d, i) => { const other = elsewhere(d); return (
           <div
-            key={d.id} id={`tab-${d.id}`} role="tab" tabIndex={d.id === active ? 0 : -1} aria-selected={d.id === active} aria-controls={`panel-${d.id}`} aria-keyshortcuts="Delete" title={d.path ?? d.name}
+            key={d.id} id={`tab-${d.id}`} role="tab" tabIndex={d.id === active ? 0 : -1} aria-selected={d.id === active} aria-controls={`panel-${d.id}`} aria-keyshortcuts="Delete" title={other ? `${d.name}, in ${other}` : (d.path ?? d.name)}
             // A clicked tab does not keep focus, or Delete meant for the board would close the document.
             onMouseDown={(e: MouseEvent) => { e.preventDefault(); dropFocus() }}
             onClick={() => goTo(d.id)} onKeyDown={(e) => onKeyDown(e, i)} onAuxClick={(e) => { if (e.button === 1) void closeDoc(d.id) }}
           >
-            <KindIcon kind={d.kind} /><span>{d.name}</span>
+            <KindIcon kind={d.kind} /><span>{d.name}</span>{other && <small>{other}</small>}
             {d.dirty && <b role="img" aria-label="Unsaved changes" />}
             <button tabIndex={-1} title="Close" aria-label={`Close ${d.name}`} onClick={(e) => { e.stopPropagation(); void closeDoc(d.id) }}><X size={13} /></button>
           </div>
-      ))}
+      ) })}
     </div>
   )
 }
@@ -282,15 +288,23 @@ function Sidebar({ children }: { children?: ReactNode }) {
   )
 }
 
+/** The workspaces and the files of the open one, with a line between them that can be dragged. */
+function Sections({ children }: { children: ReactNode }) {
+  const folded = usePanels((s) => s.folded), on = useSpaces((s) => !!s.on)
+  return on ? <div className="sections" data-above-folded={folded.workspaces || undefined} data-below-folded={folded.files || undefined}>{children}</div> : children
+}
+
 /** What only the web version has. It is handed in, so that none of it is in the desktop app. */
 export interface Cloud {
-  /** The workspaces and the account, first in the top bar. */
+  /** The account, first in the top bar. */
   menu: ReactNode
+  /** Whether an AI app is at work, where the desktop app has its MCP button. */
+  apps: ReactNode
   /** The button that makes a link to the open document. */
   share: (path: string | null) => ReactNode
   openShare: (path: string) => void
-  /** Opens the people of the workspace. Only for those who may invite someone. */
-  invite?: () => void
+  /** Opens the people of the workspace that is chosen in the sidebar. */
+  invite: () => void
 }
 
 function Shell({ cloud }: { cloud: Cloud | null }) {
@@ -316,8 +330,9 @@ function Shell({ cloud }: { cloud: Cloud | null }) {
   }, [message, active])
   const shown = useTheme((s) => s.shown)
   const mcp = useMcp(), sync = useSync(), { web } = window.api
+  const space = useSpaces((s) => s.list.find((x) => x.id === s.open)), role = space?.role ?? 'viewer'
   // Someone who only reads a workspace has nothing to make in it.
-  const makes = !web || canEdit(web.workspace.role)
+  const makes = !web || canEdit(role)
   const recent = useRecent((s) => s.files)
   const collapsed = useWorkspace((s) => s.collapsed)
   const layers = usePanels((s) => visible(s).layers), properties = usePanels((s) => visible(s).properties)
@@ -376,25 +391,26 @@ function Shell({ cloud }: { cloud: Cloud | null }) {
         <div className="drag" data-tauri-drag-region="" />
         <Presence />
         {board && fold('properties', properties, SlidersHorizontal, () => run('toggle-properties'))}
-        {window.api.sync && <SyncButton status={sync.status} onOpen={() => useSync.setState({ open: true })} />}
+        {window.api.sync && <SyncButton status={sync.status} onOpen={() => useSync.setState({ open: true, begin: false })} />}
         {!web && <McpButton state={!mcp.status?.enabled ? 'off' : mcp.status.error ? 'error' : 'on'} onOpen={() => run('mcp-settings')} />}
+        {cloud?.apps}
         <Menu label="Theme" icon={shown === 'dark' ? Moon : Sun} items={themeItems} />
-        {active && makes && cloud?.share(docs.find((d) => d.id === active)?.path ?? null)}
+        {active && cloud?.share(docs.find((d) => d.id === active)?.path ?? null)}
         {active && <Menu label="Export" icon={Download} disabled={!!busy} items={exportItems} wide />}
       </nav>
       <div className="workbench">
-        <Sidebar><Workspace onShare={cloud?.openShare} onInvite={cloud?.invite} /></Sidebar>
+        <Sidebar><Sections><Spaces /><Workspace onShare={cloud?.openShare} onInvite={cloud && canManage(role) ? cloud.invite : undefined} /></Sections></Sidebar>
         <main ref={area}>
           {docs.map((d) => (
             <section key={d.id} data-doc={d.id} id={`panel-${d.id}`} role="tabpanel" aria-labelledby={`tab-${d.id}`} hidden={d.id !== active}>
-              <Boundary what={d.name} onSave={() => void saveDoc(d.id, true)}>
+              <InSpace value={spaceOf(d)}><Boundary what={d.name} onSave={() => void saveDoc(d.id, true)}>
                 {d.kind === 'canvas' ? <CanvasView board={d.board} active={d.id === active} /> : <DocumentEditor id={d.id} kind={d.kind} text={d.text} path={d.path} onChange={(t) => setText(d.id, t)}><span className="grow" /></DocumentEditor>}
-              </Boundary>
+              </Boundary></InSpace>
             </section>
           ))}
           {!docs.length && (
             <div className="home">
-              <h1><Mark size={24} />{makes ? 'What are you making?' : web!.workspace.name}</h1>
+              <h1><Mark size={24} />{makes ? 'What are you making?' : space?.name}</h1>
               {makes && <StartTiles kinds={KINDS.map(([kind, title, text, shortcut]) => [kind, title, text, web ? '' : keys(shortcut)])} onPick={(kind) => run(`new-${kind}`)} />}
               <RecentFiles files={recent} onOpen={(path) => void openRecent(path)}>
                 <button className="button open" onClick={() => void openDialog()}><FolderOpen size={15} /> Open a file</button>
@@ -404,7 +420,8 @@ function Shell({ cloud }: { cloud: Cloud | null }) {
         </main>
       </div>
       {mcp.open && <McpSettings onClose={() => useMcp.setState({ open: false })} />}
-      {sync.open && <Sync status={sync.status} onStatus={(status) => useSync.setState({ status })} onClose={() => useSync.setState({ open: false })} />}
+      {sync.open && <Sync status={sync.status} begin={sync.begin} onStatus={(status) => useSync.setState({ status })} onClose={() => useSync.setState({ open: false, begin: false })} />}
+      {window.api.spaces && <SpaceQuestions />}
       {!web && <McpApproval />}
       <Tooltip />
       {/* Always present, so screen readers announce messages as they appear. */}
@@ -439,7 +456,8 @@ export function App({ cloud }: { cloud: Cloud | null }) {
     if (!web) window.addEventListener('keydown', switchTab, true)
     return () => { off.forEach((f) => f()); window.removeEventListener('keydown', switchTab, true) }
   }, [])
-  const title = useDocs((s) => s.docs.find((d) => d.id === s.active)?.name ?? APP_NAME)
+  const space = useSpaces((s) => (cloud ? s.list.find((x) => x.id === s.open)?.name : undefined))
+  const title = useDocs((s) => s.docs.find((d) => d.id === s.active)?.name ?? (space ? `${space} – ${APP_NAME}` : APP_NAME))
   useEffect(() => { document.title = title }, [title])
   return <Boundary what="The window"><Shell cloud={cloud} /></Boundary>
 }

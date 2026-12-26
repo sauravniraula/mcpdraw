@@ -1,0 +1,30 @@
+/* AI apps on the web: the page that asks, the list in the account and what opens from the top bar. Shared parts are in app.css and web.css. */
+
+/* The page that asks. As wide as the permission dialog of the desktop app, so that it fits a window without scrolling. */
+.gate-sheet:has(.allows) { width: min(440px, 100%); gap: 14px; }
+.field > .select { width: 100%; }
+.gate .segmented { grid-area: 2 / 1 / auto / -1; }
+.gate .segmented button { flex: 1; height: 30px; font-size: var(--text-m); }
+.gate .segmented button:disabled:hover { color: var(--muted); }
+.allows h2 { margin: 0; font-size: var(--text-m); font-weight: 600; }
+.gate .allows .points { margin-top: 8px; }
+.allows > p { padding: 10px 0 0 28px; }
+
+/* The list, and the steps */
+.part-head.small { margin-bottom: 0; }
+.dialog-body .part-head.small h3 { font-size: var(--text-m); }
+.app-list + p { margin-top: 12px; }
+.connect-steps > .block { margin: 10px 0 18px; align-items: center; }
+.dialog-body .connect-steps .segmented { margin: 0 0 18px; }
+.connect-steps .block { margin-right: 0; }
+
+/* Below the button in the bar */
+.apps-popover .part > :is(.button, .primary) { width: 100%; min-height: 34px; margin-top: 16px; }
+
+@media (max-width: 480px) {
+  .gate .segmented { padding: 3px; }
+  .gate .segmented button { height: 44px; }
+  .gate .field > .select { height: 44px; font-size: 16px; }
+  .gate .gate-foot > a { display: inline-block; padding: 12px 0; margin: -12px 0; }
+  .app-list .quiet { min-height: 44px; }
+}

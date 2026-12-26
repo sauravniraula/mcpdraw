@@ -62,7 +62,10 @@ The window, tab bar, layers, properties and workspace are one flat, neutral surf
 | `.color` | Name on the left, `.color-value` on the right, which opens `.color-popup` |
 | `.tree`, `.layers` | Rows with hairlines per level. Set `--depth`. In layers, `.on` is what was picked; what is in a selected folder looks as always |
 | `.pages`, `.page-section`, `.page` | Left panel of a board: the pages, and below them the layers of the open one. The open page is lifted like the active tab. Titles fold their section |
-| `.workspace`, `.workspace-head`, `.workspace-state` | Sidebar content, its title row, and its empty and error text |
+| `.sections`, `.section-edge` | Two sections in a column with a line between them that is dragged like `.sidebar-edge`: pages and layers, workspaces and files |
+| `.page-section.spaces`, `.space`, `.space-marks` | The workspaces, as a list like the pages. At the right end of a row at most one mark for the cloud and the sync, and an eye before it for who can only read. None for a workspace that is only on this computer. *Syncing* shows after a second of work and for a second at least |
+| `.space-moving` | The first download or upload of a workspace, above its files: a sentence and a line that fills |
+| `.workspace`, `.workspace-head`, `.workspace-state` | The files of the chosen workspace, their title row, and the empty and error text. When a folder can’t be found, the text says where it was and what to do, with *Choose folder…* for a local one |
 | `.kinds`, `.recent` | Start screen: what to make, one row for each kind with its shortcut, then recent files or how to begin. No drawings anywhere on it, also when nothing is there yet: icons and words say it |
 | `.segmented` | View switch. Words disappear in a small document area; the names stay |
 | `.dialog` | A native `<dialog>`; its `::backdrop` is the scrim. `.dialog-head`, `.dialog-body`, and `.foot` for its buttons. The head and the buttons stay while the body scrolls. `.dialog-head.back` starts with a button back; a `small` in the title shows a state with its `.status-mark`, and `.bad` makes it an error |
@@ -73,10 +76,11 @@ The window, tab bar, layers, properties and workspace are one flat, neutral surf
 | `.mcp-button`, `.status-mark` | `data-state` is `on`, `off` or `error`; each has its own shape. Sync uses them too, with `busy` (half filled) and `offline` (struck through) from `sync.css` |
 | `.device-code` | The code that is compared between the app and the browser, in groups of four through `spell`. The same size on both sides |
 | `.quiet.plain` | A quiet action that takes nothing away, such as Open or Copy link, so it does not turn red |
-| `.menu-text` | A menu named by what is chosen in it: the workspace, first in the top bar of the web version. `.note` in a row says something about it, such as one’s role |
+| `.menu` with a `.face` | The person who is signed in, first in the top bar of the web version: Account and Sign out, nothing else. `.note` in a row says something about it, such as the address |
+| `.spaces`, `.space`, `.space-marks` | The workspaces above the files, as a list like the pages of a board. The same in the app and on the web, where the only mark is the eye of who only reads. Choosing one changes the files below it and no tab. A tab of another workspace has its name in a `small` |
 | `.approval` | Permission dialog: `.facts`, `.points`, `.caution`, `.approval-actions`. `.approval.short` when only a message is left |
 
-Only in the web version, in `web/web.css`:
+Only in the web version, in `web/web.css` and `web/apps.css`:
 
 | Class | Notes |
 | --- | --- |
@@ -85,6 +89,8 @@ Only in the web version, in `web/web.css`:
 | `.form`, `.field`, `.form-error` | Through `Form` and `Field` in `web/forms.tsx`: label above, hint or error below the field, other errors above the button. `.form.line` puts the button beside its one field |
 | `.select`, `.check` | A native select and checkbox that look like the fields |
 | `.or`, `.google` | Hairline with a word between two ways to do something, and Google’s button |
+| `.allows` | On the page where an AI app asks: what it can do once it is allowed. It follows the workspace and the access that are chosen |
+| `.connect-steps`, `.apps-popover` | How to connect an AI app: its address first, then the steps. The popover below the MCP button has the apps of the chosen workspace |
 | `.app-list.people`, `.row-actions`, `.sure` | A person with a role and actions. `.sure` replaces them and asks once more, with the keyboard on it |
 
 `components/Dialog.tsx` is the frame of a dialog for new ones: head, body, foot, focus and Escape. A field with `data-first` gets the keyboard.
@@ -135,11 +141,11 @@ Open these in a browser. They load the real stylesheets and follow the system; a
 
 - `start.html`: start screen with recent files, first run
 - `controls.html`: shape menu, line menu, right-click menu, properties
-- `workspace.html`: sidebar in the window, new file, rename with an error, drag target, empty, loading, error, collapsed
+- `workspace.html`: sidebar in the window, marks of the workspaces, signed out, first download, new file, rename with an error, drag target, empty, loading, folder missing, collapsed
 - `mcp-settings.html`: entry point, off, just turned on, apps connected, connect another app, any other app, port in use
 - `mcp-approval.html`: app on this computer, website, first second with a hostile name, too late
 - `sync.html`: entry point, off, signing in, signed in, offline, needs attention
-- `web.html`: sign in and up, invitation, connecting a computer, no access, workspace menu, people, account, signed out while working
+- `web.html`: sign in and up, invitation, connecting a computer, no access, the menu of the person, an AI app that asks, people, account, signed out while working
 
 ## Drawings, mark and icon
 

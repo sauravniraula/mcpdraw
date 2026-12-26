@@ -1,3 +1,5 @@
+import type { Scope } from './scope'
+
 /** The part of JSON Schema the commands use. The same object is sent to the client and checks its input. */
 export interface Schema {
   type: string | string[]
@@ -30,7 +32,8 @@ export interface Command extends Traits {
   name: string
   description: string
   inputSchema: Schema
-  run(args: never): Promise<unknown>
+  /** `scope` is what the call may see. See scope.ts. */
+  run(args: never, scope: Scope): Promise<unknown>
 }
 export const READS: Traits = { readOnly: true, look: true }
 
@@ -46,7 +49,9 @@ export const number = (description: string, minimum = -LIMIT, maximum = LIMIT): 
 /** A number, or the name of a size of the board to follow. */
 export const size = (description: string, minimum?: number, maximum?: number): Schema => ({ ...number(`${description} Or "$Name", a size.`, minimum, maximum), type: ['number', 'string'], pattern: '^\\$.{1,200}$' })
 export const integer = (description: string, minimum: number, maximum: number): Schema => ({ type: 'integer', description, minimum, maximum })
-export const absolutePath = (description: string): Schema => text(`${description} An absolute path, as get_status and list_folder give them.`, { pattern: '^(/|[A-Za-z]:[\\\\/]|\\\\\\\\)' })
+/** An absolute path on any system. `within` in scope.ts knows by it which fields are paths. */
+export const PATH = '^(/|[A-Za-z]:[\\\\/]|\\\\\\\\)'
+export const absolutePath = (description: string): Schema => text(`${description} An absolute path, as get_status and list_folder give them.`, { pattern: PATH })
 
 const typeName = (v: unknown) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v)
 const matches = (v: unknown, type: string) =>
@@ -89,6 +94,9 @@ export function validate(value: unknown, schema: Schema) {
   if (out.length) throw new Error(`${out.slice(0, 5).join('. ')}.`)
 }
 
+/** What a command takes here: the browser can have less of it. */
+export const schemaOf = ({ inputSchema, web }: Pick<Command, 'inputSchema' | 'web'>): Schema => (window.api.web && web && web.inputSchema) || inputSchema
+
 /** Ties a command's argument type to its body. Checking against the schema is what makes the type true at run time. */
-export const command = <A>(name: string, description: string, inputSchema: Schema, run: (args: A) => unknown, traits: Traits = {}): Command =>
-  ({ name, description, inputSchema, ...traits, run: async (args: never) => { validate(args, (window.api.web && traits.web && traits.web.inputSchema) || inputSchema); return run(args) } })
+export const command = <A>(name: string, description: string, inputSchema: Schema, run: (args: A, scope: Scope) => unknown, traits: Traits = {}): Command =>
+  ({ name, description, inputSchema, ...traits, run: async (args: never, scope: Scope) => { validate(args, schemaOf({ inputSchema, ...traits })); return run(args, scope) } })

@@ -8,9 +8,11 @@ Openpleat is a desktop editor for three kinds of document:
 
 Documents open in tabs. Changes are saved by themselves about a second after you stop; File > Auto Save turns that off. A dot marks changes that are not saved yet, and Openpleat asks before closing anything that has them. It never saves by itself over a file that another app has changed, moved or deleted. Files can be opened from the start screen, the + menu or by dropping them on the window. The window follows the system's light or dark setting; documents and boards keep their own colours.
 
-Everything you make is kept in one folder, the library. It starts out in the app's own data: `~/Library/Application Support/com.sauravniraula.openpleat/Openpleat` on a Mac, `~/.local/share/com.sauravniraula.openpleat/Openpleat` on Linux. **Change Folder…** in the sidebar menu, or File > Change Library Folder…, puts it anywhere else, such as a folder that is synced or backed up, and takes your files along if you want. Programs that remove apps completely may delete the app's data too, so choose a folder of your own if you use one.
+Everything you make is kept in one folder, the library. It starts out in the app's own data: `~/Library/Application Support/com.sauravniraula.openpleat/Openpleat` on a Mac, `~/.local/share/com.sauravniraula.openpleat/Openpleat` on Linux. **Change folder…** in the menu of My workspace puts the library anywhere else, such as a folder that is synced or backed up, and takes your files along if you want. Programs that remove apps completely may delete the app's data too, so choose a folder of your own if you use one.
 
-The sidebar on the left shows what is in the library: make documents and folders there, rename them, drag them from one folder to another, drag them onto a board, or move them to the trash. New documents go into the selected folder. It is an ordinary folder, so Finder and other apps can use it too; Reveal in Finder in the sidebar menu opens it. Save As… and Open… reach files anywhere else.
+The sidebar on the left lists your workspaces, and below them the files of the one you choose. *My workspace* is the library itself. **+** makes more, each with a folder of its own in the library. **Change folder…** in the menu of a local one puts it anywhere else, with or without its files. Drag the line between the two lists to change their heights.
+
+In a workspace you can make documents and folders there, rename them, drag them from one folder to another, drag them onto a board, or move them to the trash. New documents go into the selected folder. A workspace is an ordinary folder, so Finder and other apps can use it too; Reveal in Finder in its menu opens it. Save As… and Open… reach files anywhere else.
 
 ## Screenshots
 
@@ -39,7 +41,7 @@ npm run tauri dev
 
 The same editor runs in a browser, with accounts, workspaces that several people share, and live editing. People in a workspace are owners, admins, members or viewers. A link shows one document to anyone, without an account, until it is turned off. All content is kept in a private bucket. `cloud/README.md` says how to run this yourself, on your computer or on Cloudflare.
 
-The desktop app can keep workspaces as folders in the library, both ways. When a file was changed here and there at once, both versions stay. Builds offer this when they are made with the address of a server:
+The desktop app lists the workspaces of your account too. Choose one to download it; from then on its folder in the library and the cloud stay the same, both ways. When a file was changed here and there at once, both versions stay. A right-click makes a local workspace one of the cloud, keeps one of the cloud only on this computer, or removes it from this computer. Builds offer this when they are made with the address of a server:
 
 ```sh
 OPENPLEAT_CLOUD_URL=https://app.example.com npm run tauri build

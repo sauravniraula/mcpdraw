@@ -49,8 +49,8 @@ export class Person {
   private async ok(r: Awaited<ReturnType<APIRequestContext['get']>>) { if (!r.ok()) throw new Error(`${r.url()}: ${r.status()} ${await r.text()}`); return r }
   async post<T>(path: string, data?: unknown): Promise<T> { return (await this.ok(await this.request.post(this.url + path, { data: data ?? {}, headers: { origin: this.url } }))).json() as Promise<T> }
   async look() { this.me = await (await this.ok(await this.request.get(`${this.url}/api/v1/me`))).json() as Me }
-  async add(name: string, content: string): Promise<CloudFile> {
-    return (await this.ok(await this.request.post(`${this.url}/api/v1/w/${this.team.id}/files?name=${encodeURIComponent(name)}`, { data: Buffer.from(content), headers: { origin: this.url, 'content-type': 'application/octet-stream' } }))).json() as Promise<CloudFile>
+  async add(name: string, content: string, workspace = this.team.id): Promise<CloudFile> {
+    return (await this.ok(await this.request.post(`${this.url}/api/v1/w/${workspace}/files?name=${encodeURIComponent(name)}`, { data: Buffer.from(content), headers: { origin: this.url, 'content-type': 'application/octet-stream' } }))).json() as Promise<CloudFile>
   }
   /** What the server has as the content of a file. */
   read = async (f: CloudFile) => (await this.ok(await this.request.get(`${this.url}/api/v1/w/${f.workspace}/files/${f.id}/content`))).text()
@@ -59,8 +59,11 @@ export class Person {
     await page.goto(`${this.url}/w/${f.workspace}/f/${f.id}`)
     return page
   }
-  async invite(who: Person, role: Exclude<Role, 'owner'>) {
-    const { id } = await this.post<{ id: string }>('/api/auth/organization/invite-member', { organizationId: this.team.id, email: who.email, role })
+  /** Makes another workspace and returns its id. */
+  make = async (name: string) => (await this.post<{ id: string }>('/api/auth/organization/create', { name, slug: randomUUID() })).id
+  async members(workspace: string) { return (await (await this.ok(await this.request.get(`${this.url}/api/auth/organization/get-full-organization?organizationId=${workspace}`))).json() as { members: { id: string; user: { email: string } }[] }).members }
+  async invite(who: Person, role: Exclude<Role, 'owner'>, workspace = this.team.id) {
+    const { id } = await this.post<{ id: string }>('/api/auth/organization/invite-member', { organizationId: workspace, email: who.email, role })
     await who.post('/api/auth/organization/accept-invitation', { invitationId: id })
   }
 }

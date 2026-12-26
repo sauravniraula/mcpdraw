@@ -1,4 +1,4 @@
-import type { CloudUser, CloudWorkspace, LiveRoom, SyncStatus } from './cloud'
+import type { CloudUser, CloudWorkspace, LiveRoom, Role, SyncStatus } from './cloud'
 
 /** The product name. Everything the interface says about the app uses it. */
 export const APP_NAME = 'Openpleat'
@@ -26,13 +26,15 @@ export interface RenderRequest {
   transparent?: boolean
   /** File whose folder relative assets resolve against. */
   basePath?: string | null
+  /** The workspace of the document, when it has no file that says so. */
+  space?: string
 }
 
 export type MenuCommand =
   | 'new-canvas' | 'new-markdown' | 'new-html' | 'open' | 'save' | 'save-as' | 'auto-save' | 'close-tab'
   | 'export-pdf' | 'export-png' | 'export-svg' | 'export-html' | 'undo' | 'redo'
   | 'theme-system' | 'theme-light' | 'theme-dark'
-  | 'toggle-sidebar' | 'toggle-layers' | 'toggle-properties' | 'change-library' | 'mcp-settings'
+  | 'toggle-sidebar' | 'toggle-layers' | 'toggle-properties' | 'new-workspace' | 'mcp-settings'
 
 export interface RecentFile {
   path: string; name: string; kind: DocKind
@@ -51,6 +53,36 @@ export interface Workspace {
 /** `moved` is where the library was, when its files moved along to the new place. */
 export interface LibraryChange { moved: string | null; library: Workspace }
 export interface Entry { path: string; name: string; kind: 'folder' | DocKind | 'other' }
+
+/** A workspace of the desktop app: the library itself, a folder in it or, for a local one, anywhere else, or one in the cloud that has no folder here. */
+export interface SpaceInfo {
+  /** `mine` for the library itself, which is always there and first. Stays when a local one becomes one of the cloud, or the other way round. */
+  id: string
+  name: string
+  kind: 'local' | 'cloud'
+  /** Null while it has none on this computer, or while the library can't be found. */
+  folder: string | null
+  /** Its id in the cloud. */
+  cloud: string | null
+  role: Role | null
+  /** In the cloud and not on this computer. */
+  away: boolean
+  /** Kept here for an account that is not signed in, so it is not synced. */
+  out: boolean
+  /** The folder was moved away or deleted, or its disk is not connected. */
+  gone: boolean
+  /** Where the folder of a local one is, or was last. Null for the library. */
+  place: string | null
+  /** The person chose that folder, outside the library. */
+  outside: boolean
+  state: 'busy' | 'offline' | 'look' | 'error' | null
+  /** Files that were changed in two places. */
+  copies: number
+  /** The first download or upload. */
+  moving: { what: 'down' | 'up'; done: number; of: number } | null
+}
+/** What an upload would take. `large` and `documents` are over the limits of the cloud, 95 MB and 25 MB, and stay here. */
+export interface SpaceSize { files: number; bytes: number; large: number; documents: number }
 
 export interface McpTool { name: string; description: string; inputSchema: object; readOnly?: boolean }
 export interface McpCall { id: number; name: string; args: Record<string, unknown> }
@@ -77,27 +109,30 @@ export interface AddedFont {
   source: 'file' | 'google'
   /** One file for each weight and slant. A variable font covers a range of weights. */
   faces: { file: string; from: number; to: number; italic: boolean }[]
+  /** On the web, the workspace that has it. */
+  space?: string
 }
 export interface GoogleFont { family: string; category: string }
 
+/** `space` is the id of a workspace. Only the web has several at once, and there it says for which one something is done; left out, it is the chosen one. */
 export interface Api {
   openDialog(): Promise<OpenedFile[]>
   /** Reads a file the user dropped on the window. */
   openDropped(file: File): Promise<OpenedFile | null>
   /**
-   * A document without a path goes into the library, unless `choose` asks for a place.
+   * A document without a path goes into `folder`, or else the library, unless `choose` asks for a place.
    * `version` is what the document was opened from, `taken` the files open in other tabs, which may not be saved over.
    * `quiet` never shows a dialog: it fails where a person would have to decide, such as when another program changed the file.
    */
-  save(args: { path: string | null; name: string; kind: DocKind; content: string; version?: string; taken?: string[]; choose: boolean; quiet?: boolean }): Promise<{ path: string; name: string; version?: string } | null>
+  save(args: { path: string | null; name: string; kind: DocKind; content: string; version?: string; taken?: string[]; folder?: string; choose: boolean; quiet?: boolean; space?: string }): Promise<{ path: string; name: string; version?: string } | null>
   /** Registers HTML for an isolated preview and returns its URL. */
-  setPreview(id: string, html: string, basePath: string | null): Promise<string>
+  setPreview(id: string, html: string, basePath: string | null, space?: string): Promise<string>
   dropPreview(id: string): void
   /** Converts the app's own SVG without a browser. */
-  svgToPng(svg: string, scale?: number): Promise<Uint8Array>
-  svgToPdf(svg: string): Promise<Uint8Array>
+  svgToPng(svg: string, scale?: number, space?: string): Promise<Uint8Array>
+  svgToPdf(svg: string, space?: string): Promise<Uint8Array>
   /** A4 pages from one tall SVG. `breaks` are the y offsets where a page may end; each page takes as much as fits. */
-  svgToPdfPages(svg: string, breaks: number[]): Promise<Uint8Array>
+  svgToPdfPages(svg: string, breaks: number[], space?: string): Promise<Uint8Array>
   /** Renders arbitrary HTML in a hidden, isolated web view. */
   renderPng(req: RenderRequest): Promise<Uint8Array>
   renderPdf(req: RenderRequest): Promise<Uint8Array>
@@ -121,12 +156,12 @@ export interface Api {
   /** The bytes of a face of an added font. */
   fontFile(file: string): Promise<Uint8Array>
   /** Asks for font files and returns the families that were added. */
-  fontImport(): Promise<string[]>
-  fontRemove(family: string): Promise<void>
+  fontImport(space?: string): Promise<string[]>
+  fontRemove(family: string, space?: string): Promise<void>
   /** Families of Google Fonts, most used first. */
   fontCatalog(): Promise<GoogleFont[]>
   /** Downloads a family from Google Fonts and returns its exact name. */
-  fontGoogle(family: string): Promise<string>
+  fontGoogle(family: string, space?: string): Promise<string>
   /** Newest first, without files that no longer exist. */
   recentFiles(): Promise<RecentFile[]>
   /** Puts an open document at the top and returns the new list. */
@@ -184,8 +219,9 @@ export interface Api {
 
   /** Absent in the desktop app. */
   web?: {
-    workspace: CloudWorkspace
     user: CloudUser
+    /** A workspace of the person, and what its paths start with. Null for one they are not in. */
+    at(space: string): { workspace: CloudWorkspace; root: string } | null
     /** How to join the room of a document. Null when it has none, such as a file that is no longer there. */
     live(path: string): Promise<LiveRoom | null>
   }
@@ -197,10 +233,38 @@ export interface Api {
     cancelSignIn(): Promise<SyncStatus>
     /** Files stay on this computer. */
     signOut(): Promise<SyncStatus>
-    /** Keeps a workspace in a folder of the library, or stops doing so and leaves the folder as it is. */
+    /** Keeps a workspace in a new folder of the library, or stops doing so, and its folder becomes a local workspace. */
     setWorkspace(id: string, on: boolean): Promise<SyncStatus>
     now(): Promise<SyncStatus>
     onStatus(cb: (status: SyncStatus) => void): () => void
+  }
+  /** The workspaces on this computer. Absent on the web, where the account has them. Those of the cloud need `sync`. */
+  spaces?: {
+    list(): Promise<SpaceInfo[]>
+    onList(cb: (list: SpaceInfo[]) => void): () => void
+    /** Makes a local one and returns its id. Without a name it is “New workspace”, or that with a number. */
+    create(name?: string): Promise<string>
+    /** Of the cloud, only an owner can, and it is renamed for everyone. */
+    rename(id: string, name: string): Promise<void>
+    /**
+     * Asks for another folder for a local one, unless it goes back to one in the library, and whether its files go along.
+     * Null when nothing changed. `moved` is whether what was in the old folder is in the new one.
+     */
+    changeFolder(id: string, toDefault: boolean): Promise<{ moved: boolean } | null>
+    measure(id: string): Promise<SpaceSize>
+    /** Makes a local one a workspace of the cloud and uploads it. The files of the library itself move into a folder of their own, which `moved` tells. */
+    makeCloud(id: string): Promise<{ id: string; moved: { from: string; to: string }[] }>
+    createCloud(name: string): Promise<string>
+    /** Takes the id in the cloud and returns the one it has with a folder. */
+    download(id: string): Promise<string>
+    /** How many changes have not reached the cloud. */
+    unsent(id: string): Promise<number>
+    /** Stops syncing. The folder becomes a local workspace. */
+    keepLocal(id: string): Promise<void>
+    /** Asks, and moves the folder to the trash. One of the cloud stays there. False when cancelled. */
+    remove(id: string, unsaved: boolean): Promise<boolean>
+    /** Opens one of the cloud in the browser. Takes the id it has there. */
+    browse(id: string): Promise<void>
   }
 }
 

@@ -1,17 +1,25 @@
 import { ChevronRight, CodeXml, Ellipsis, File, FilePlus, FileText, Folder, FolderOpen, FolderPlus, Image, UserPlus } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import { MenuItems, PopupMenu } from '../canvas/ContextMenu'
+import { SectionTitle } from '../canvas/Layers'
 import { APP_NAME, type Entry } from '../../../shared/api'
 import { canEdit } from '../../../shared/cloud'
 import { activeDoc, toast, useDocs } from '../lib/docs'
+import { foldSection, usePanels } from '../lib/panels'
+import { useSpaces } from '../lib/spaces'
 import {
   attempt, changeLibrary, confirmAndTrash, createEntry, expand, moveEntry, openEntry, openLibrary, parentOf, reason, rebase, refresh, renameEntry,
   select, startWorkspace, useWorkspace, type NewKind
 } from '../lib/workspace'
 import { Mark } from './Art'
 import { BoardIcon } from './icons'
+import { Moving, spaceMenu } from './Spaces'
 import './workspace.css'
 
-const ROW = 28
+/** A phone shows the sidebar instead of the document, with rows as large as a finger. The same width is in spaces.css. */
+const PHONE = window.matchMedia('(max-width: 480px)').matches
+const ROW = PHONE ? 44 : 28
 const ICONS = { folder: Folder, canvas: BoardIcon, markdown: FileText, html: CodeXml, other: File }
 const NEW: [NewKind, string, string][] = [['canvas', 'New canvas', '.board'], ['markdown', 'New Markdown document', '.md'], ['html', 'New HTML document', '.html'], ['folder', 'New folder', '']]
 const DOCUMENT = /\.(md|markdown|html?|board)$/i
@@ -23,6 +31,8 @@ interface MenuItem { label: string; run: () => unknown; disabled?: boolean; dang
 interface MenuState { x: number; y: number; items: (MenuItem | null)[] }
 interface Drag { entry: Entry; x: number; y: number; to: string | null; canvas: boolean }
 
+/** Whether the document in front is a board that may be changed. It can be one of another workspace. */
+const canvasOpen = () => { const d = activeDoc(); return d?.kind === 'canvas' && !d.board.get().readOnly }
 /** The open canvas, if there is one to drop on. */
 const canvasElement = () => document.querySelector('main > section:not([hidden]) .canvas')
 
@@ -108,6 +118,10 @@ export function Workspace({ onShare, onInvite }: { onShare?: (path: string) => v
   const press = useRef<{ entry: Entry; x: number; y: number; id: number } | null>(null)
   const dragged = useRef(false)
   const typed = useRef({ text: '', at: 0 })
+  /** Below the workspaces this is a section of its own, titled with the name of the open one. */
+  const { space, on } = useSpaces(useShallow((s) => ({ space: s.on ? s.list.find((x) => x.id === s.open) : undefined, on: s.on })))
+  const folded = usePanels((s) => s.folded.files) && !!space
+  const [spaceAt, setSpaceAt] = useState<{ x: number; y: number; byKey: boolean } | null>(null)
 
   useEffect(startWorkspace, [])
 
@@ -127,7 +141,7 @@ export function Workspace({ onShare, onInvite }: { onShare?: (path: string) => v
 
   const current = rows.findIndex((r) => r.entry && r.path === selected)
   const editing = edit ? rows.findIndex((r) => ('path' in edit ? r.entry && r.path === edit.path : !r.entry)) : -1
-  const shown = !!root && !collapsed && !error
+  const shown = !!root && !collapsed && !error && !folded
 
   useLayoutEffect(() => {
     const el = tree.current
@@ -172,16 +186,17 @@ export function Workspace({ onShare, onInvite }: { onShare?: (path: string) => v
   }, [edge])
 
   // On the web the library is a workspace of several people: it has no folder on this computer, and some only read it.
-  const { web } = window.api, changes = !web || canEdit(web.workspace.role), what = web ? 'Workspace' : 'Library'
+  const { web } = window.api, changes = !web || canEdit(space?.role ?? 'viewer'), what = web ? 'Workspace' : 'Library'
   if (collapsed) return null
+  const title = space ? <SectionTitle name={space.name} what="files" folded={folded} onFold={(v) => foldSection('files', v)} /> : <h2 title={root?.path ?? APP_NAME} aria-label={root?.name ?? APP_NAME}><Mark /></h2>
   if (!root || error) return (
     <aside className="workspace" aria-label={what}>
-      <header className="workspace-head"><h2 title={root?.path ?? APP_NAME} aria-label={root?.name ?? APP_NAME}><Mark /></h2></header>
-      {error && (
+      <header className="workspace-head">{title}</header>
+      {error && !folded && (
         <div className="workspace-state" role="alert">
-          <strong>{web ? 'This workspace' : 'Your library'} can’t be shown</strong>
+          <strong>{space?.gone ? `“${space.name}” can’t be found` : `${web ? 'This workspace' : 'Your library'} can’t be shown`}</strong>
           <p>{error}</p>
-          <div className="actions"><button className="button" onClick={() => void openLibrary()}>Try again</button>{!web && <button className="button" onClick={() => void attempt(changeLibrary())}>Change folder…</button>}</div>
+          <div className="actions"><button className="button" onClick={() => void openLibrary()}>Try again</button>{space?.gone ? space.kind === 'local' && on?.changeFolder && <button className="button" onClick={() => on.changeFolder!(space.id)}>Choose folder…</button> : !web && <button className="button" onClick={() => void attempt(changeLibrary())}>Change folder…</button>}</div>
         </div>
       )}
     </aside>
@@ -209,7 +224,7 @@ export function Workspace({ onShare, onInvite }: { onShare?: (path: string) => v
   const paste = (e: Entry | null) => cut && move(cut, folderOf(e))
   const activateRow = (e: Entry) => {
     if (e.kind === 'folder') void expand(e.path)
-    else if (e.kind !== 'other') void attempt(openEntry(e.path))
+    else if (e.kind !== 'other') void attempt(openEntry(e.path)).then(() => { if (PHONE && window.api.web) useWorkspace.setState({ collapsed: true }) })
   }
   const addToCanvas = (e: Entry) => {
     const b = canvasElement()!.getBoundingClientRect()
@@ -220,7 +235,7 @@ export function Workspace({ onShare, onInvite }: { onShare?: (path: string) => v
     const groups: MenuItem[][] = [
       [
         ...(e && e.kind !== 'folder' && e.kind !== 'other' ? [{ label: 'Open', run: () => activateRow(e) }, ...(onShare && changes ? [{ label: 'Share…', run: () => onShare(e.path) }] : [])] : []),
-        ...(e && EMBEDS.test(e.name) && e.kind !== 'folder' && activeDoc()?.kind === 'canvas' && changes ? [{ label: 'Add to canvas', run: () => addToCanvas(e) }] : []),
+        ...(e && EMBEDS.test(e.name) && e.kind !== 'folder' && canvasOpen() && changes ? [{ label: 'Add to canvas', run: () => addToCanvas(e) }] : []),
         ...((e && e.kind !== 'folder') || !changes ? [] : NEW.map(([kind, label]) => ({ label, run: () => startNew(kind, folderOf(e)) })))
       ],
       [
@@ -229,7 +244,7 @@ export function Workspace({ onShare, onInvite }: { onShare?: (path: string) => v
         ...(web ? [] : [{ label: mac ? 'Reveal in Finder' : 'Show in file manager', run: () => attempt(window.api.revealEntry(e?.path ?? root.path)) }])
       ],
       e ? (changes ? [{ label: 'Move to trash', run: () => attempt(confirmAndTrash(e)), danger: true }] : [])
-        : [{ label: 'Refresh', run: () => refresh() }, ...(web ? [] : [{ label: 'Change folder…', run: () => attempt(changeLibrary()) }, ...(root.isDefault ? [] : [{ label: 'Use default folder', run: () => attempt(changeLibrary(true)) }])])]
+        : [{ label: 'Refresh', run: () => refresh() }, ...(space?.kind === 'local' && on?.changeFolder ? [{ label: 'Change folder…', run: () => on.changeFolder!(space.id) }, ...(space.elsewhere ? [{ label: 'Use default folder', run: () => on.usualFolder?.(space.id) }] : [])] : [])]
     ]
     return groups.filter((g) => g.length).flatMap((g, i) => (i ? [null, ...g] : g))
   }
@@ -311,13 +326,14 @@ export function Workspace({ onShare, onInvite }: { onShare?: (path: string) => v
   return (
     <aside className="workspace" aria-label={what}>
       <header className="workspace-head">
-        <h2 title={root.path} aria-label={root.name}><Mark /></h2>
-        {changes && <><button aria-label="New file" title="New file" aria-haspopup="menu" onClick={(e) => below(e.currentTarget, NEW.filter(([kind]) => kind !== 'folder').map(([kind, label]) => ({ label, run: () => startNew(kind, folderOf(rows[current]?.entry ?? null)) })))}><FilePlus size={15} /></button>
+        {title}
+        {changes && !folded && <><button aria-label="New file" title="New file" aria-haspopup="menu" onClick={(e) => below(e.currentTarget, NEW.filter(([kind]) => kind !== 'folder').map(([kind, label]) => ({ label, run: () => startNew(kind, folderOf(rows[current]?.entry ?? null)) })))}><FilePlus size={15} /></button>
         <button aria-label="New folder" title="New folder" onClick={() => void startNew('folder', folderOf(rows[current]?.entry ?? null))}><FolderPlus size={15} /></button></>}
-        <button aria-label={`${what} actions`} title={`${what} actions`} aria-haspopup="menu" onClick={(e) => below(e.currentTarget, actions(null))}><Ellipsis size={15} /></button>
+        <button aria-label={`${what} actions`} title={`${what} actions`} aria-haspopup="menu" onClick={(e) => { if (!space) return below(e.currentTarget, actions(null)); const b = e.currentTarget.getBoundingClientRect(); setSpaceAt({ x: b.left, y: b.bottom + 4, byKey: !e.detail }) }}><Ellipsis size={15} /></button>
       </header>
-      <div
-        className={`workspace-tree ${drag?.to === root.path ? 'is-drop-target' : ''}`} role="tree" aria-label={root.name} aria-busy={!dirs[root.path]} tabIndex={0} ref={tree}
+      {space && !folded && <Moving s={space} />}
+      {!folded && <div
+        className={`workspace-tree ${drag?.to === root.path ? 'is-drop-target' : ''}`} role="tree" aria-label={space?.name ?? root.name} aria-busy={!dirs[root.path]} tabIndex={0} ref={tree}
         // The empty part stands for the library itself, so what is made next goes there.
         onClick={(e) => { if (!dragged.current && !(e.target as Element).closest('[role=treeitem]')) select(null) }}
         aria-activedescendant={current >= 0 ? `workspace-row-${current}` : undefined}
@@ -356,12 +372,13 @@ export function Workspace({ onShare, onInvite }: { onShare?: (path: string) => v
             )
           })}
         </div>
-        {!rows.length && (dirs[root.path]
-          ? <div className="workspace-state"><strong>Nothing here yet</strong><p>{!web ? 'Everything you make is saved in this folder.' : changes ? `Everything you make is saved here, for everyone in ${root.name}.` : 'Documents show up here once someone adds them.'}</p>{onInvite && <div className="actions"><button className="button" onClick={onInvite}><UserPlus size={14} />Invite people…</button></div>}</div>
+        {!rows.length && !space?.moving && (dirs[root.path]
+          ? <div className="workspace-state"><strong>Nothing here yet</strong><p>{!web && space?.kind !== 'cloud' ? 'Everything you make is saved in this folder.' : changes ? `Everything you make is saved here, for everyone in ${space?.name ?? root.name}.` : 'Documents show up here once someone adds them.'}</p>{onInvite && <div className="actions"><button className="button" onClick={onInvite}><UserPlus size={14} />Invite people…</button></div>}</div>
           : <p className="workspace-loading">Loading…</p>)}
-      </div>
+      </div>}
       {drag && <div className={`workspace-ghost ${drag.to || drag.canvas ? '' : 'is-refused'}`} style={{ left: drag.x + 12, top: drag.y + 8 }}>{drag.entry.name}</div>}
       {menu && <Popup {...menu} onClose={closeMenu} />}
+      {spaceAt && space && on && <PopupMenu {...spaceAt} label="Workspace actions" onClose={() => setSpaceAt(null)}>{(pick) => <MenuItems pick={pick} groups={spaceMenu(space, on, () => window.dispatchEvent(new CustomEvent('openpleat:rename-workspace', { detail: space.id })))} />}</PopupMenu>}
     </aside>
   )
 }

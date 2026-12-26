@@ -25,7 +25,7 @@ export interface MenuSpot {
 }
 export type Clipboard = (what: 'cut' | 'copy' | 'paste', at?: Pt) => void
 
-export interface MenuItem { label: string; keys?: string; icon: typeof Copy; run?: () => void; danger?: boolean; disabled?: boolean; /** What opens beside it, instead of running something. */ sub?: MenuItem[] }
+export interface MenuItem { label: string; keys?: string; icon: typeof Copy; run?: () => void; danger?: boolean; disabled?: boolean; /** Said at the end of the row, such as why it can’t be used. */ note?: string; /** What opens beside it, instead of running something. */ sub?: MenuItem[] }
 
 const mac = navigator.platform.startsWith('Mac')
 const SIGNS: Record<string, string> = { Alt: '⌥', Shift: '⇧', Mod: '⌘', Delete: '⌫' }
@@ -147,9 +147,9 @@ export function MenuItems({ groups, pick, names }: { groups: MenuItem[][]; pick:
   return groups.map((items, i) => <Fragment key={i}>
     {i > 0 && <hr />}
     {/* By place, because two pages can have the same name. */}
-    {items.map(({ label, keys, icon: Icon, run, danger, disabled, sub }, k) => sub
+    {items.map(({ label, keys, icon: Icon, run, danger, disabled, note, sub }, k) => sub
       ? <Sub key={k} label={label} icon={Icon} items={sub} pick={pick} />
-      : <button key={k} className={danger ? 'danger' : undefined} disabled={disabled} {...pick(run!)}><Icon size={15} />{names ? <span className="grow">{label}</span> : label}{keys && <kbd aria-hidden="true">{shortcut(keys)}</kbd>}</button>)}
+      : <button key={k} className={danger ? 'danger' : undefined} disabled={disabled} {...pick(run!)}><Icon size={15} />{names ? <span className="grow">{label}</span> : label}{note && <span className="note">{note}</span>}{keys && <kbd aria-hidden="true">{shortcut(keys)}</kbd>}</button>)}
   </Fragment>)
 }
 

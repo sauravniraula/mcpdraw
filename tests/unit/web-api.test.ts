@@ -10,7 +10,8 @@ vi.mock('../../src/renderer/src/lib/live', () => live)
 vi.mock('../../src/renderer/src/lib/docs', () => ({ useDocs: { getState: () => ({ docs: docs.open.map((path) => ({ path })) }) }, relocate: (from: string, to: string) => docs.moves.push([from, to]) }))
 
 import { CloudFailure, call } from '../../src/renderer/src/web/http'
-import { commandFor, createWebApi, showInAddress } from '../../src/renderer/src/web/api'
+import { useSpaces } from '../../src/renderer/src/lib/spaces'
+import { commandFor, createWebApi, fileAt, holdSpace, showInAddress, upToDate, useTabsOf } from '../../src/renderer/src/web/api'
 
 const sha = async (data: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', data.slice()))].map((b) => b.toString(16).padStart(2, '0')).join('')
 
@@ -21,12 +22,13 @@ class Server {
   log: string[] = []
   seq = 0
   previews = 0
+  constructor(readonly id = 'w1') {}
   private json = (body: unknown, status = 200) => Response.json(body, { status })
   private fail = (code: string, message: string, status: number, file?: CloudFile) => this.json({ error: { code, message }, file }, status)
   async add(name: string, parent: string | null = null, data = '') {
-    const bytes = new TextEncoder().encode(data), id = `f${this.files.size + 1}`, ext = name.split('.').pop()!
+    const bytes = new TextEncoder().encode(data), id = `${this.id === 'w1' ? '' : this.id}f${this.files.size + 1}`, ext = name.split('.').pop()!
     const kind = !name.includes('.') ? 'folder' : ({ md: 'markdown', html: 'html', board: 'canvas' } as const)[ext] ?? 'other'
-    const f: CloudFile = { id, workspace: 'w1', parent, name, kind, size: bytes.length, version: kind === 'folder' ? null : await sha(bytes), seq: ++this.seq, updated: this.seq, updatedBy: 'u', deleted: false }
+    const f: CloudFile = { id, workspace: this.id, parent, name, kind, size: bytes.length, version: kind === 'folder' ? null : await sha(bytes), seq: ++this.seq, updated: this.seq, updatedBy: 'u', deleted: false }
     this.files.set(id, f)
     this.content.set(id, bytes)
     return f
@@ -36,7 +38,7 @@ class Server {
   private free(name: string, parent: string | null, own?: string) { return ![...this.files.values()].some((f) => !f.deleted && f.id !== own && f.parent === parent && f.name.toLowerCase() === name.toLowerCase()) }
 
   fetch = async (address: string, init: RequestInit = {}): Promise<Response> => {
-    const url = new URL(address, 'https://x.test'), method = init.method ?? 'GET', path = url.pathname.replace('/api/v1/w/w1', ''), q = url.searchParams
+    const url = new URL(address, 'https://x.test'), method = init.method ?? 'GET', path = url.pathname.replace(`/api/v1/w/${this.id}`, ''), q = url.searchParams
     if (!path.startsWith('/changes')) this.log.push(`${method} ${path}`)
     const bytes = async () => new Uint8Array(await new Response(init.body).arrayBuffer())
     if (path === '/changes') { const since = Number(q.get('since')); return this.json({ files: [...this.files.values()].filter((f) => f.seq > since && (since || !f.deleted)), seq: this.seq, more: false }) }
@@ -60,7 +62,7 @@ class Server {
 let server: Server, api: Api, storage: Map<string, string>, replaced: string[]
 const user = { id: 'u1', name: 'Ada', email: 'a@x.test', image: null }
 const at = (pathname: string) => vi.stubGlobal('location', { pathname, origin: 'https://x.test', href: `https://x.test${pathname}` })
-const start = (role: Role = 'member') => (api = createWebApi({ user, workspace: { id: 'w1', name: 'Acme/Labs', role } }))
+const start = (role: Role = 'member') => (api = createWebApi({ user, workspaces: [{ id: 'w1', name: 'Acme/Labs', role }], open: 'w1' }))
 const args = { name: 'a.md', kind: 'markdown', content: 'mine', choose: false } as const
 const text = (f: CloudFile) => new TextDecoder().decode(server.content.get(f.id))
 
@@ -71,7 +73,7 @@ beforeEach(() => {
   Object.values(dialogs).forEach((f) => f.mockReset())
   docs.open = []
   docs.moves = []
-  vi.stubGlobal('window', Object.assign(new EventTarget(), { focus() {} }))
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { focus() {}, api: { fontList: async () => ({ system: [], added: [] }) } }))
   vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'hidden', querySelector: () => null }))
   vi.stubGlobal('localStorage', { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => storage.set(k, v) })
   vi.stubGlobal('history', { state: null, replaceState: (_: unknown, _t: string, to: string) => { replaced.push(to); at(to) } })
@@ -369,7 +371,7 @@ describe('fonts', () => {
       if (init.method !== 'POST') return Response.json([inter])
       return await new Response(init.body).text() === 'good' ? Response.json(['Good'], { status: 201 }) : Response.json({ error: { code: 'bad-request', message: 'It is not a font.' } }, { status: 400 })
     })
-    expect(await api.fontList()).toEqual({ system: expect.arrayContaining(['Arial', 'Georgia']), added: [inter] })
+    expect(await api.fontList()).toEqual({ system: expect.arrayContaining(['Arial', 'Georgia']), added: [{ ...inter, space: 'w1' }] })
     await Promise.all([api.fontFile('a.ttf'), api.fontFile('a.ttf')])
     await api.fontFile('a.ttf')
     expect(asked.filter((a) => a.endsWith('a.ttf')).length).toBe(1)
@@ -413,5 +415,141 @@ describe('what only the web has', () => {
     for (const keys of ['s', 'Ctrl+s', 'Cmd+w', 'Cmd+n', 'Cmd+t', 'Cmd+Shift+n', 'Alt+l', 'Cmd+Shift+o']) expect(press(keys), keys).toBeNull()
     // A Russian keyboard types another letter there.
     expect(commandFor({ key: 'ы', code: 'KeyS', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false }, true)).toBe('save')
+  })
+})
+
+describe('several workspaces', () => {
+  let other: Server, looked: string[]
+  /** Two of the same name, and one that is only read. */
+  const both = (open = 'w1') => {
+    other = new Server('w2')
+    const third = new Server('w3')
+    looked = []
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const id = /\/w\/(w\d)\//.exec(url)![1]
+      if (url.includes('/changes')) looked.push(id)
+      if (url.endsWith('/fonts')) return id === 'w3' ? new Response('', { status: 500 }) : Response.json([{ family: `Font of ${id}`, source: 'file', faces: [{ file: `${id}.ttf`, from: 400, to: 400, italic: false }] }])
+      return { w1: server, w2: other, w3: third }[id]!.fetch(url, init)
+    })
+    api = createWebApi({ user, workspaces: [{ id: 'w1', name: 'Studio', role: 'member' }, { id: 'w2', name: 'Studio', role: 'owner' }, { id: 'w3', name: 'studio ', role: 'viewer' }], open })
+    return third
+  }
+  const role = (id: string, role: Role) => useSpaces.setState((s) => ({ list: s.list.map((w) => (w.id === id ? { ...w, role } : w)) }))
+
+  it('keeps those of one name apart, whichever is chosen and whatever it is called later', async () => {
+    await server.add('a.md', null, 'one')
+    both()
+    await other.add('a.md', null, 'two')
+    expect((await api.library()).path).toBe('/Studio')
+    expect(await api.openPath('/Studio (2)/a.md')).toMatchObject({ path: '/Studio (2)/a.md', content: 'two' })
+    expect((await api.openPath('/Studio/a.md')).content).toBe('one')
+    expect(['/Studio/a.md', '/Studio (2)/a.md', '/Studio (2)', '/studio (3)/x', '/Other/a.md', '/Studio (22)/a.md'].map(useSpaces.getState().of)).toEqual(['w1', 'w2', 'w2', 'w3', null, null])
+    expect([fileAt('/Studio/a.md')!.workspace, fileAt('/Studio (2)/a.md')!.workspace, fileAt('/Studio (4)/a.md')]).toEqual(['w1', 'w2', null])
+    useSpaces.setState((s) => ({ open: 'w2', list: s.list.map((w) => (w.id === 'w2' ? { ...w, name: 'Brightline' } : w)) }))
+    expect(await api.library()).toEqual({ path: '/Studio (2)', name: 'Brightline', isDefault: true })
+    // One that comes later does not get the paths of another, not even of one that is gone.
+    useSpaces.setState((s) => ({ list: [...s.list.filter((w) => w.id !== 'w1'), { id: 'w4', name: 'Studio', role: 'owner', kind: 'cloud' }] }))
+    expect(api.web!.at('w4')!.root).toBe('/Studio (4)')
+    expect(api.web!.at('w1')).toBeNull()
+  })
+
+  it('saves, previews and lists recent files where the document is from', async () => {
+    both()
+    await server.add('mine.md')
+    const f = await other.add('a.md', null, 'old')
+    const { version } = await api.openPath('/Studio (2)/a.md')
+    await api.save({ ...args, path: '/Studio (2)/a.md', version })
+    expect(new TextDecoder().decode(other.content.get(f.id))).toBe('mine')
+    expect(await api.save({ ...args, name: 'n.md', path: null, space: 'w2' })).toMatchObject({ path: '/Studio (2)/n.md' })
+    expect(await api.save({ ...args, name: 'n.md', path: null })).toMatchObject({ path: '/Studio/n.md' })
+    await api.setPreview('d', '', '/Studio (2)/a.md')
+    await api.setPreview('d', '<p>', null, 'w2')
+    expect([server.previews, other.previews]).toEqual([0, 2])
+    // The start screen has those of the chosen one.
+    expect(await api.noteRecent('/Studio (2)/a.md')).toEqual([])
+    useSpaces.setState({ open: 'w2' })
+    expect(await api.recentFiles()).toMatchObject([{ path: '/Studio (2)/a.md' }])
+    showInAddress(null)
+    showInAddress('/Studio (2)/a.md')
+    useSpaces.setState({ open: 'w1' })
+    showInAddress('/Studio (2)/a.md')
+    expect(replaced).toEqual(['/w/w2', `/w/w2/f/${f.id}`])
+  })
+
+  it('moves nothing from one to another', async () => {
+    both()
+    await server.add('a.md')
+    await other.add('Docs')
+    await api.library()
+    await api.listDir('/Studio (2)')
+    await expect(api.moveEntry('/Studio/a.md', '/Studio (2)/Docs')).rejects.toThrow('Files can’t be moved to another workspace. Open the document and save a copy there.')
+    expect(server.log).toEqual([])
+  })
+
+  it('offers a copy of what can only be read a place that can be written', async () => {
+    both('w3')
+    dialogs.askPlace.mockImplementation(async (p) => p)
+    await api.save({ ...args, path: null, choose: true, space: 'w3' })
+    expect(dialogs.askPlace.mock.calls[0][1]).toEqual([{ path: '/Studio', label: 'Studio' }])
+    useSpaces.setState({ open: 'w2' })
+    await api.save({ ...args, path: null, choose: true, space: 'w3' })
+    expect(dialogs.askPlace.mock.calls[1][1]).toEqual([{ path: '/Studio (2)', label: 'Studio' }])
+    role('w1', 'viewer'); role('w2', 'viewer')
+    await expect((async () => api.save({ ...args, path: null }))()).rejects.toThrow('You can only view your workspaces')
+    expect((await api.web!.live('/Studio (2)/a.md'))?.canEdit).toBe(false)
+  })
+
+  it('asks for the files of the chosen one, and of others only while they are used', async () => {
+    vi.useFakeTimers()
+    try {
+      both()
+      Object.assign(document, { visibilityState: 'visible' })
+      await api.library()
+      const looks = async (ms: number) => { looked.length = 0; await vi.advanceTimersByTimeAsync(ms); return Object.fromEntries(['w1', 'w2', 'w3'].map((w) => [w, looked.filter((l) => l === w).length])) }
+      // As many as with one workspace.
+      expect(await looks(60_000)).toEqual({ w1: 4, w2: 0, w3: 0 })
+      await api.listDir('/Studio (2)')
+      useTabsOf(['w1', 'w2'])
+      expect(await looks(120_000)).toEqual({ w1: 8, w2: 2, w3: 0 })
+      useTabsOf(['w1'])
+      expect(await looks(120_000)).toEqual({ w1: 8, w2: 0, w3: 0 })
+      Object.assign(document, { visibilityState: 'hidden' })
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(await looks(60 * 60_000)).toEqual({ w1: 0, w2: 0, w3: 0 })
+    } finally { vi.useRealTimers() }
+  })
+
+  it('has the fonts of those in use, each with where it is from', async () => {
+    both()
+    const families = async () => (await api.fontList()).added.map((f) => [f.family, f.space])
+    expect(await families()).toEqual([['Font of w1', 'w1']])
+    useTabsOf(['w2', 'w3'])
+    expect(await families()).toEqual([['Font of w1', 'w1'], ['Font of w2', 'w2']])
+    useTabsOf([])
+    const done = [holdSpace('w2'), holdSpace('w2')]
+    done[0]()
+    expect(await families()).toHaveLength(2)
+    done[1]()
+    expect(await families()).toHaveLength(1)
+    const asked: string[] = []
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => { asked.push(`${init.method ?? 'GET'} ${url.replace('/api/v1/w/', '')}`); return Response.json('Inter') })
+    await api.fontFile('w2.ttf')
+    await api.fontGoogle('Inter', 'w2')
+    await api.fontRemove('Inter', 'w2')
+    await api.fontGoogle('Inter')
+    expect(asked).toEqual(['GET w2/fonts/w2.ttf', 'POST w2/fonts/google', 'DELETE w2/fonts/Inter', 'POST w1/fonts/google'])
+  })
+
+  it('opens the document of the address in its own workspace, and none of a stranger', async () => {
+    const f = await new Server('w2').add('x.md')
+    at(`/w/w2/f/${f.id}`)
+    both()
+    await other.add('a.md', null, 'two')
+    expect(await api.ready()).toMatchObject([{ path: '/Studio (2)/a.md', content: 'two' }])
+    expect(useSpaces.getState().open).toBe('w1')
+    at('/w/w9/f/x')
+    both()
+    expect(await api.ready()).toEqual([])
+    await upToDate('w2')
   })
 })

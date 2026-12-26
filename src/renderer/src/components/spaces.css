@@ -1,0 +1,44 @@
+/* The workspaces in the sidebar. Rows, titles and the line between the sections are those of the pages, in app.css. */
+
+.space-marks { flex: none; display: flex; align-items: center; gap: 5px; margin-right: -3px; padding-left: 6px; color: var(--muted); }
+.space-marks > i { display: grid; place-items: center; width: 14px; height: 14px; }
+.space-marks small { color: var(--ink); font-size: var(--text-xs); font-weight: 500; font-variant-numeric: tabular-nums; }
+.space[data-away] .name { color: var(--muted); }
+.space-sign-in { width: 100%; height: var(--control); justify-content: flex-start; padding: 0 8px 0 21px; color: var(--muted); }
+.space-sign-in:hover { color: var(--ink); }
+
+.space-moving { flex: none; padding: 2px 8px 10px 21px; }
+.space-moving p { margin: 0 0 6px; color: var(--muted); font-size: var(--text-s); }
+.space-moving [role='progressbar'] { height: 2px; border-radius: 1px; background: var(--line-strong); }
+.space-moving i { display: block; height: 100%; border-radius: 1px; background: var(--accent); }
+
+/* On a phone the sidebar takes the place of the document until a file is chosen. */
+@media (max-width: 480px) {
+  .app[data-platform='web'] .workbench { position: relative; }
+  .app[data-platform='web'] .sidebar { position: absolute; inset: 0; z-index: 30; width: 100% !important; max-width: none; background: var(--bar); }
+  .app[data-platform='web'] .sidebar-edge { display: none; }
+  .app[data-platform='web'] .sidebar :is(.page, .page-section > header, .workspace-head) { height: 44px; }
+  .app[data-platform='web'] .sidebar .page-section.spaces { --above: 45%; }
+  .app[data-platform='web'] .sidebar :is(.page-section > header, .workspace-head) > button { width: 44px; height: 44px; }
+  .app[data-platform='web'] .sidebar h2 button { height: 44px; }
+  .app[data-platform='web'] .sidebar :is(input, .space-sign-in) { font-size: 16px; }
+  .app[data-platform='web'] .sidebar .menu.context [role='menuitem'] { height: 44px; }
+  .app[data-platform='web'] .tabs :is(.panel-toggle, .mcp-button, .menu > button:not(.button)) { min-width: 44px; height: 44px; }
+  /* With a document open its buttons need the room. The apps are in the account as well, so only one at work shows. */
+  .app[data-platform='web'] .tabs:has([role='tablist']) :is(.panel-toggle, .menu > button:not(.button)) { min-width: 36px; width: 36px; }
+  .app[data-platform='web'] .tabs:has([role='tablist']) .mcp-button[data-state='off'] { display: none; }
+  .app[data-platform='web'] .tabs:has([role='tablist']) :is(.panel-toggle:not([aria-label$='sidebar']), .menu:has(> [aria-label='New document'], > [aria-label='Theme'])) { display: none; }
+  .app[data-platform='web'] .tabs .drag { flex-basis: 0; }
+  .app[data-platform='web'] .tabs [role^='menuitem'] { height: 44px; }
+  /* Without their words, so that the name of the document has room. */
+  .app[data-platform='web'] .tabs :is(.share-button, .menu > .button) { gap: 0; width: 36px; padding: 0; margin-left: 2px; font-size: 0; }
+  .app[data-platform='web'] .tabs .button .caret { display: none; }
+}
+
+/* The dialogs about one */
+.dialog-body .points + .after { margin-top: 16px; }
+.dialog-body .part p strong { color: var(--ink); font-weight: 500; }
+.space-name { display: grid; }
+.space-name label { margin: 16px 0 5px; font-weight: 500; }
+.space-name input { width: 100%; height: 34px; padding: 0 10px; border: 0; border-radius: 7px; background: var(--field); }
+.space-name input:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }

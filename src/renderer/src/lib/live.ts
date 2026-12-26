@@ -1,11 +1,12 @@
 import { create } from 'zustand'
 import { createStore } from 'zustand/vanilla'
 import type { DocKind } from '../../../shared/api'
-import { canEdit, type Peer } from '../../../shared/cloud'
+import type { Peer } from '../../../shared/cloud'
 import type { Board } from '../canvas/board'
 import type { Snap } from '../canvas/remote'
 import type { Splice } from './merge'
 import type { Room } from './room'
+import { mayEditIn, useSpaces } from './spaces'
 
 /**
  * Documents that several people have open at once, which only the web app has. This is the part that is always there: who is in
@@ -71,10 +72,10 @@ function tell(id: string, p: Partial<LiveDoc>) {
 
 /** Joins the room of a document that was just opened. `opened` is what its file holds, when the tab has more already. Nothing happens in the desktop app. */
 export function join(id: string, host: Host, opened: Snap | string = host.board ? host.board.snapshot() : host.text()) {
-  const { web } = window.api
-  if (!web || !host.path()) return
+  const path = host.path()
+  if (!window.api.web || !path) return
   leave(id)
-  const s: Session = { host, opened, room: null, others: othersStore(), tries: 0 }, edit = canEdit(web.workspace.role)
+  const s: Session = { host, opened, room: null, others: othersStore(), tries: 0 }, edit = mayEditIn(useSpaces.getState().of(path))
   sessions.set(id, s)
   set({ [id]: { state: 'connecting', canEdit: edit, unsent: false, people: [] } })
   if (!edit) host.readOnly(true)

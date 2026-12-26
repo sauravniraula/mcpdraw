@@ -30,7 +30,7 @@ describe('the copy of the files', () => {
     expect(f.pathOf('b')).toBe('/Acme/Docs/Deep/plan.md')
     expect(f.at('/Acme/Docs/Deep/plan.md')?.id).toBe('b')
     expect(f.at('/Acme')).toBeNull()
-    for (const path of ['/Acme/', '/Acme/Docs/x', '/Acmes/Docs', 'Docs', '/Acme/docs']) expect(f.at(path), path).toBeUndefined()
+    for (const path of ['/Acme/', '/Acme/../Other/a.md', '/Acme/Docs/../Docs', '/Acme/./Docs', '/Acme//Docs', '/Acme/Docs/x', '/Acmes/Docs', 'Docs', '/Acme/docs']) expect(f.at(path), path).toBeUndefined()
     expect(f.in('d').map((x) => x.id).sort()).toEqual(['a', 'e'])
     expect(f.all().length).toBe(4)
   })
@@ -102,7 +102,8 @@ describe('keeping it current', () => {
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
   const start = async () => {
     answer([file('d', 'Docs', null, 1)], 1)
-    const tree = openTree({ id: 'w', name: 'Acme' })
+    const tree = openTree('w', '/Acme')
+    tree.watch('near')
     await tree.load()
     return tree
   }
@@ -110,7 +111,7 @@ describe('keeping it current', () => {
   it('reads all pages before it shows anything', async () => {
     answer([file('a', 'a.md', 'd', 1)], 1, true)
     answer([file('d', 'Docs', null, 2)], 2)
-    const tree = openTree({ id: 'w', name: 'Acme' }), heard = vi.fn()
+    const tree = openTree('w', '/Acme'), heard = vi.fn()
     tree.onChange(heard)
     await Promise.all([tree.load(), tree.load()])
     expect(asked).toEqual(['/api/v1/w/w/changes?since=0', '/api/v1/w/w/changes?since=1'])
@@ -156,7 +157,7 @@ describe('keeping it current', () => {
 
   it('tries again when the files could not be read at first', async () => {
     pages.push(new Error('offline'))
-    const tree = openTree({ id: 'w', name: 'Acme' })
+    const tree = openTree('w', '/Acme')
     await expect(tree.load()).rejects.toThrow('can’t be reached')
     answer([file('a', 'a.md', null, 1)], 1)
     await tree.load()
@@ -180,5 +181,37 @@ describe('keeping it current', () => {
     void tree.sync()
     await tree.sync()
     expect(asked.length).toBe(3)
+  })
+
+  it('asks for nothing by itself while nobody needs it, and seldom for what only has open tabs', async () => {
+    const tree = openTree('w', '/Acme'), looks = async (ms: number) => { const before = asked.length; await vi.advanceTimersByTimeAsync(ms); return asked.length - before }
+    await tree.load()
+    window.dispatchEvent(new Event('focus'))
+    expect(await looks(60 * 60_000)).toBe(0)
+    tree.watch('far')
+    expect(await looks(5 * 60_000)).toBe(5)
+    // Shown again after a while: what happened meanwhile is asked for at once.
+    await vi.advanceTimersByTimeAsync(20_000)
+    const before = asked.length
+    tree.watch('near')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(asked.length).toBe(before + 1)
+    expect(await looks(60_000)).toBe(4)
+    tree.watch('near')
+    expect(await looks(0)).toBe(0)
+    doc.visibilityState = 'hidden'
+    doc.dispatchEvent(new Event('visibilitychange'))
+    tree.watch('far')
+    expect(await looks(60 * 60_000)).toBe(0)
+  })
+
+  it('says when the person may have been taken out of the workspace', async () => {
+    const heard = vi.fn(), tree = await start()
+    window.addEventListener('openpleat:workspaces', heard)
+    await tree.sync()
+    expect(heard).not.toHaveBeenCalled()
+    vi.stubGlobal('fetch', async () => Response.json({ error: { code: 'not-found', message: 'No.' } }, { status: 404 }))
+    await tree.sync()
+    expect(heard).toHaveBeenCalledOnce()
   })
 })

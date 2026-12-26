@@ -1,21 +1,25 @@
 //! Keeps workspaces of the cloud in folders of the library. `engine.rs` compares and moves files, `client.rs` talks to
-//! the server, `session.rs` signs in and keeps the session. This part decides when, and tells the page how it stands.
+//! the server, `session.rs` signs in and keeps the session, `workspaces.rs` changes which workspaces there are,
+//! `places.rs` which folder a local one has. This part decides when, and tells the page how it stands.
 //!
 //! The store of the sync is locked for as long as a run takes. Whoever wants to change something ends the run first,
 //! which may stop at any point where it waits for the network, and starts it again afterwards.
 
 mod client;
 mod engine;
+pub mod places;
 mod session;
+pub mod workspaces;
 
+use crate::spaces::{Book, Known, Outside};
 use crate::{data_dir, files, library, workspace, Reply};
 use client::{Client, Failure, Me, User, Workspace};
-use engine::{Folder, Job, Outcome, Stop};
+use engine::{First, Folder, Job, Outcome, Stop};
 use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{new_debouncer, DebouncedEventBatch, Debouncer};
 use serde::{Deserialize, Serialize};
 use session::{Place, Session};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
@@ -25,6 +29,7 @@ use tauri_plugin_opener::OpenerExt;
 use tokio::sync::{Notify, OwnedMutexGuard};
 use tokio_util::sync::CancellationToken;
 use url::Url;
+use workspaces::Space;
 
 /// How often the cloud is asked for changes, while the window shows and while it does not.
 const POLL: (Duration, Duration) = (Duration::from_secs(10), Duration::from_secs(60));
@@ -91,16 +96,24 @@ struct Account {
 struct Chosen {
     /// Names the file with the state of the folder, and is what the hidden file in the folder says.
     mark: String,
+    /// Versions before local workspaces kept folders that are not synced any more with false. They are ordinary ones now.
     on: bool,
+    /// Where the folder was last.
+    #[serde(default)]
+    path: String,
 }
 
 #[derive(Default)]
 struct Store {
     saved: Saved,
+    /// The workspaces that are only here.
+    book: Book,
     token: Option<String>,
     /// The folders of the person who is signed in, by workspace.
     folders: BTreeMap<String, Folder>,
     listed: Option<Instant>,
+    /// Workspaces that could not be synced in the last run.
+    troubled: BTreeSet<String>,
     /// Runs in a row in which the server could not be used.
     failures: u32,
     state: Option<&'static str>,
@@ -122,6 +135,15 @@ struct Host {
     touched: Box<dyn Fn(Vec<String>) + Send + Sync>,
     browse: Box<dyn Fn(&str) + Send + Sync>,
     visible: Box<dyn Fn() -> bool + Send + Sync>,
+    /// Tells the page which workspaces there are.
+    spaces: Box<dyn Fn(&[Space]) + Send + Sync>,
+    /// A folder or file is somewhere else now, or gone. What refers to it follows.
+    moved: Box<dyn Fn(&Path, Option<&Path>) + Send + Sync>,
+    /// The folders that are not shown as part of the library.
+    known: Known,
+    /// The folders of local workspaces outside it.
+    outside: Outside,
+    home: Option<PathBuf>,
 }
 
 struct Core {
@@ -130,6 +152,10 @@ struct Core {
     place: Place,
     store: Arc<tokio::sync::Mutex<Store>>,
     shown: Mutex<Status>,
+    /// The workspaces as the page last heard of them.
+    rows: Mutex<Vec<Space>>,
+    /// Whether the list was read.
+    ready: tokio::sync::watch::Sender<bool>,
     /// Ends the run that holds the store.
     stop: Mutex<CancellationToken>,
     /// The sign-in that waits for the browser.
@@ -137,6 +163,8 @@ struct Core {
     wake: Notify,
     /// The person asked for a run.
     hurry: AtomicBool,
+    /// It should look at everything again, also at what was fine or refused a moment ago.
+    afresh: AtomicBool,
     /// Something changed in a synced folder.
     changed: Arc<AtomicBool>,
     watcher: Mutex<Option<(Vec<PathBuf>, Debouncer<RecommendedWatcher>)>>,
@@ -157,7 +185,7 @@ enum Ended {
 impl Core {
     fn new(host: Host, server: Reply<Url>, place: Place) -> Arc<Core> {
         let shown = Status { state: "signed-out", user: None, code: None, link: None, error: None, last_synced: None, workspaces: vec![], conflicts: vec![] };
-        Arc::new(Core { host, server, place, store: Default::default(), shown: Mutex::new(shown), stop: Default::default(), asking: Default::default(), wake: Notify::new(), hurry: AtomicBool::new(false), changed: Arc::new(AtomicBool::new(true)), watcher: Default::default(), quiet: engine::QUIET, second: Duration::from_secs(1) })
+        Arc::new(Core { host, server, place, store: Default::default(), shown: Mutex::new(shown), rows: Default::default(), ready: tokio::sync::watch::Sender::new(false), stop: Default::default(), asking: Default::default(), wake: Notify::new(), hurry: AtomicBool::new(false), afresh: AtomicBool::new(false), changed: Arc::new(AtomicBool::new(true)), watcher: Default::default(), quiet: engine::QUIET, second: Duration::from_secs(1) })
     }
 
     fn file(&self) -> PathBuf {
@@ -223,7 +251,8 @@ impl Core {
         self.shown.lock().unwrap().clone()
     }
 
-    fn publish(&self, store: &Store) -> Status {
+    fn publish(&self, store: &mut Store) -> Status {
+        self.show_rows(store);
         // A sign-in that waits for the browser shows until it is over.
         let before = self.status();
         if before.state == "signing-in" && self.asking.lock().unwrap().is_some() {
@@ -248,7 +277,25 @@ impl Core {
         })
     }
 
-    fn busy(&self) {
+    /// Something is sent or received, for one workspace.
+    fn busy(&self, id: &str) {
+        self.row(id, |r| r.state = Some("busy"));
+        self.busy_all();
+    }
+
+    /// The first download or upload of a workspace has come further.
+    fn further(&self, id: &str, first: &First) {
+        self.row(id, |r| r.moving = Some(first.clone()).filter(|f| f.of > 0));
+    }
+
+    fn tell_touched(&self, folder: &mut Folder) {
+        let touched = folder.touched();
+        if !touched.is_empty() {
+            (self.host.touched)(touched.iter().map(|p| p.to_string_lossy().into_owned()).collect());
+        }
+    }
+
+    fn busy_all(&self) {
         let status = self.status();
         if status.state != "syncing" && status.user.is_some() {
             self.tell(Status { state: "syncing", error: None, ..status });
@@ -261,11 +308,16 @@ impl Core {
     async fn begin(&self) {
         let mut store = self.take().await;
         store.saved = std::fs::read(self.file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        store.book = Book::load(&self.host.data);
+        self.settle(&mut store);
+        self.open_folders(&mut store);
+        // The keychain may ask the person, and the list does not wait for the answer.
+        self.show_rows(&mut store);
+        self.ready.send_replace(true);
         let (Some(user), Ok(server)) = (store.saved.user.clone(), &self.server) else { return };
         match self.place.load() {
             Ok(Some(session)) if session.user == user.id && session.server == server.origin().ascii_serialization() => {
                 store.token = Some(session.token);
-                self.open_folders(&mut store);
             }
             Ok(_) => {
                 store.saved.user = None;
@@ -276,14 +328,17 @@ impl Core {
                 store.error = Some(e);
             }
         }
-        self.publish(&store);
+        if store.token.is_none() {
+            store.folders.clear();
+        }
+        self.publish(&mut store);
     }
 
     fn open_folders(&self, store: &mut Store) {
         store.folders.clear();
         let Some(account) = store.saved.user.as_ref().and_then(|u| store.saved.accounts.get(&self.account(u))) else { return };
         let library = (self.host.library)().ok();
-        for (id, chosen) in &account.folders {
+        for (id, chosen) in account.folders.iter().filter(|(_, c)| c.on) {
             let mut folder = Folder::load(&self.folder_file(&chosen.mark), &chosen.mark);
             if let Some(library) = &library {
                 folder.locate(library);
@@ -299,6 +354,7 @@ impl Core {
         (store.token, store.listed, store.state, store.error) = (None, None, None, why.map(Into::into));
         store.failures = 0;
         store.folders.clear();
+        store.troubled.clear();
         *self.watcher.lock().unwrap() = None;
         if let Err(e) = self.save(store) {
             eprintln!("The state of the sync could not be stored: {e}");
@@ -350,7 +406,7 @@ impl Core {
             *core.asking.lock().unwrap() = None;
             let mut store = core.take().await;
             store.error = done.err();
-            core.publish(&store);
+            core.publish(&mut store);
             drop(store);
             core.again();
         });
@@ -387,8 +443,8 @@ impl Core {
         if let Some(stop) = self.asking.lock().unwrap().take() {
             stop.cancel();
         }
-        let store = self.take().await;
-        let status = self.publish(&store);
+        let mut store = self.take().await;
+        let status = self.publish(&mut store);
         drop(store);
         self.again();
         status
@@ -398,7 +454,7 @@ impl Core {
         let mut store = self.take().await;
         let token = store.token.take();
         self.close_account(&mut store, None);
-        let status = self.publish(&store);
+        let status = self.publish(&mut store);
         drop(store);
         // Out of reach, the session still ends by itself on the server.
         if let (Some(token), Ok(server)) = (token, &self.server) {
@@ -411,48 +467,17 @@ impl Core {
 
     // ---- The folders
 
+    /// Keeps a workspace of the cloud here, or makes its folder a local one.
     async fn set_workspace(&self, id: &str, on: bool) -> Reply<Status> {
-        let mut guard = self.take().await;
-        let store = &mut *guard;
-        let changed = self.choose(store, id, on);
-        let status = self.publish(store);
-        drop(guard);
-        self.changed.store(true, SeqCst);
-        self.again();
-        changed.map(|()| status)
-    }
-
-    fn choose(&self, store: &mut Store, id: &str, on: bool) -> Reply<()> {
-        let key = store.saved.user.as_ref().map(|u| self.account(u)).ok_or("Sign in first.")?;
-        let account = store.saved.accounts.get_mut(&key).ok_or("Sign in first.")?;
-        let name = account.workspaces.iter().find(|w| w.id == id).map(|w| w.name.clone()).ok_or("There is no such workspace.")?;
-        if account.folders.get(id).is_some_and(|c| c.on) == on {
-            return Ok(());
-        }
         if on {
-            let library = (self.host.library)()?;
-            let known = store.folders.get_mut(id).and_then(|f| f.locate(&library).map(|_| f));
-            let mark = match known {
-                Some(folder) => {
-                    folder.fresh = true;
-                    folder.retry();
-                    folder.mark.clone()
-                }
-                None => {
-                    let mut bytes = [0; 16];
-                    getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
-                    let mark: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-                    store.folders.insert(id.into(), Folder::make(&library, &name, &mark)?);
-                    mark
-                }
-            };
-            store.folders.get_mut(id).into_iter().for_each(|f| self.save_folder(f));
-            account.folders.insert(id.into(), Chosen { mark, on });
-        } else if let Some(chosen) = account.folders.get_mut(id) {
-            chosen.on = false;
+            self.download(id).await?;
+            return Ok(self.status());
         }
-        store.error = None;
-        self.save(store)
+        let row = self.rows.lock().unwrap().iter().find(|s| s.cloud.as_deref() == Some(id) && !s.out).cloned().ok_or("There is no such workspace.")?;
+        if !row.away {
+            self.keep_local(&row.id).await?;
+        }
+        Ok(self.status())
     }
 
     /// Watches the synced folders. Returns false while that does not work, and then they are looked through each time.
@@ -510,6 +535,10 @@ impl Core {
                 Err(e) => return self.failed(store, e),
             }
         }
+        // Files that are still on their way belong to a workspace first.
+        if store.book.moving.is_some() {
+            self.settle(store);
+        }
         let account = store.saved.accounts.entry(key).or_default();
         let on: Vec<Workspace> = account.workspaces.iter().filter(|w| account.folders.get(&w.id).is_some_and(|c| c.on)).cloned().collect();
         let library = match (self.host.library)() {
@@ -526,15 +555,15 @@ impl Core {
         let (mut hint, mut wait) = (None, None);
         for workspace in &on {
             let Some(folder) = store.folders.get_mut(&workspace.id) else { continue };
-            let busy = || self.busy();
-            let job = Job { cloud: &cloud, workspace, library: &library, person: &user.name, trash: &self.host.trash, busy: &busy, quiet: self.quiet, fetch, look };
+            let (busy, moved) = (|| self.busy(&workspace.id), |f: &First| self.further(&workspace.id, f));
+            let job = Job { cloud: &cloud, workspace, library: &library, person: &user.name, trash: &self.host.trash, busy: &busy, moved: &moved, quiet: self.quiet, fetch, look };
             // Dropping the run is safe, because it notes every step in the folder before it waits for anything.
             let result = tokio::select! { biased; _ = stop.cancelled() => None, result = engine::run(&job, folder) => Some(result) };
-            let touched = folder.touched();
             self.save_folder(folder);
-            if !touched.is_empty() {
-                (self.host.touched)(touched.iter().map(|p| p.to_string_lossy().into_owned()).collect());
-            }
+            self.tell_touched(folder);
+            let trouble = matches!(&result, Some(Err(Stop::Here(_) | Stop::Cloud(Failure::Refused { .. })))) || matches!(&result, Some(Ok(out)) if !out.notes.is_empty());
+            if trouble { store.troubled.insert(workspace.id.clone()); } else { store.troubled.remove(&workspace.id); }
+            self.row_done(&workspace.id, folder, trouble);
             match result {
                 None => {
                     self.changed.store(true, SeqCst);
@@ -579,15 +608,12 @@ impl Core {
 
     fn heard(&self, store: &mut Store, key: &str, me: Me, notes: &mut Vec<String>) {
         let account = store.saved.accounts.entry(key.into()).or_default();
-        for (id, chosen) in &mut account.folders {
-            if chosen.on && !me.workspaces.iter().any(|w| w.id == *id) {
-                // Said now and not again, because nothing can be done about it here.
-                let name = account.workspaces.iter().find(|w| w.id == *id).map_or("a workspace", |w| &w.name);
-                notes.push(format!("“{name}” is not synced any more. You no longer have access to it, and its folder stays on this computer."));
-                chosen.on = false;
-            }
-        }
-        account.workspaces = me.workspaces;
+        let lost: Vec<String> = account.folders.iter().filter(|(id, c)| c.on && !me.workspaces.iter().any(|w| w.id == **id)).map(|(id, _)| id.clone()).collect();
+        // Said now and not again, because nothing can be done about it here.
+        let name = |id: &String| account.workspaces.iter().find(|w| w.id == *id).map_or("A workspace", |w| &w.name);
+        notes.extend(lost.iter().map(|id| format!("“{}” is not synced any more. You no longer have access to it, and its folder stays on this computer.", name(id))));
+        lost.iter().for_each(|id| self.lost(store, key, id));
+        store.saved.accounts.entry(key.into()).or_default().workspaces = me.workspaces;
         store.saved.user = Some(me.user);
         store.listed = Some(Instant::now());
     }
@@ -597,7 +623,10 @@ impl Core {
         match e {
             Failure::SignedOut => self.close_account(store, Some("Your sign-in has ended. Sign in again to go on syncing. Your files are still here.")),
             Failure::Offline => (store.state, store.error) = (Some("offline"), None),
-            Failure::Refused { message, .. } => (store.state, store.error) = (Some("error"), Some(format!("The cloud can’t sync right now. {message}"))),
+            Failure::Refused { message, .. } => {
+                (store.state, store.error) = (Some("error"), Some(format!("The cloud can’t sync right now. {message}")));
+                store.troubled.extend(store.folders.keys().cloned());
+            }
         }
         Ended::Done { wait: None }
     }
@@ -633,6 +662,10 @@ impl Core {
                 continue;
             }
             let mut store = self.store.clone().lock_owned().await;
+            if self.afresh.swap(false, SeqCst) {
+                store.folders.values_mut().for_each(Folder::retry);
+                store.listed = None;
+            }
             let ended = self.round(&mut store, fetch).await;
             local = None;
             match ended {
@@ -644,7 +677,7 @@ impl Core {
             if fetch || failures > 0 {
                 asked = Some(Instant::now());
             }
-            self.publish(&store);
+            self.publish(&mut store);
         }
     }
 }
@@ -665,6 +698,7 @@ fn summary(mut notes: Vec<String>) -> Option<String> {
 pub fn start(app: &AppHandle) {
     let Ok(data) = data_dir(app) else { return };
     let (shown, touched, browser, window, books) = (app.clone(), app.clone(), app.clone(), app.clone(), app.clone());
+    let (listed, follower) = (app.clone(), app.clone());
     let host = Host {
         library: Box::new(move || library::place(&books).map(|(path, _)| files::resolve(&path))),
         trash: Box::new(trash(&data)),
@@ -676,6 +710,11 @@ pub fn start(app: &AppHandle) {
                 let _ = browser.opener().open_url(link, None::<&str>);
             }
         }),
+        spaces: Box::new(move |all| drop(listed.emit_to("main", "spaces", all))),
+        moved: Box::new(move |from, to| workspaces::follow(&follower, from, to)),
+        known: app.state::<Known>().inner().clone(),
+        outside: app.state::<Outside>().inner().clone(),
+        home: app.path().home_dir().ok(),
         visible: Box::new(move || window.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))),
         data: data.clone(),
     };
@@ -719,7 +758,9 @@ pub struct Still {
 
 impl Drop for Still {
     fn drop(&mut self) {
-        self.store = None;
+        if let Some(mut store) = self.store.take() {
+            self.core.publish(&mut store);
+        }
         self.core.changed.store(true, SeqCst);
         self.core.again();
     }
@@ -772,13 +813,10 @@ impl Core {
         if self.status().user.is_none() {
             return self.status();
         }
-        // Not when a run is on already: it would only start from the beginning.
-        if let Ok(mut store) = self.store.try_lock() {
-            store.folders.values_mut().for_each(Folder::retry);
-            store.listed = None;
-        }
+        // A run that is on already is not ended for it. The next one follows at once.
+        self.afresh.store(true, SeqCst);
         self.changed.store(true, SeqCst);
-        self.busy();
+        self.busy_all();
         self.again();
         self.status()
     }

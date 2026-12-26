@@ -76,6 +76,9 @@ main > section { position: absolute; inset: 0 0 var(--inset); }
 .tabs [role='tab']:hover { background: var(--soft); color: var(--ink); }
 .tabs [role='tab'] span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .tabs [role='tab'][aria-selected='true'] { background: var(--raised); color: var(--ink); box-shadow: var(--lift-1); }
+/* The workspace of a document that is not in the open one. */
+.tabs [role='tab'] small { flex: none; max-width: 76px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-s); font-weight: 400; color: var(--muted); }
+.tabs [role='tab']:has(small) { max-width: 248px; }
 /* Unsaved changes sit where the close button is and give way to it on hover. */
 /* Auto save is usually faster than this, and a dot that blinks with every change would only distract. */
 @keyframes unsaved { from { visibility: hidden; } }
@@ -90,6 +93,7 @@ main > section { position: absolute; inset: 0 0 var(--inset); }
 .panel-toggle[data-on='false'] { opacity: 0.7; }
 .panel-toggle:disabled { opacity: 0.3; pointer-events: none; }
 :root[data-resizing] * { cursor: col-resize !important; -webkit-user-select: none; user-select: none; }
+:root[data-resizing='rows'] * { cursor: row-resize !important; }
 :root[data-resizing] iframe { pointer-events: none; }
 .tabs .drag { flex: 1 0 32px; align-self: stretch; }
 .tabs .menu > button:not(.button) { width: 30px; height: 30px; padding: 0; border-radius: 7px; color: var(--muted); }
@@ -460,6 +464,10 @@ main > section { position: absolute; inset: 0 0 var(--inset); }
 /* Workspace. Reference: design/workspace.html */
 .workspace { min-height: 100%; display: flex; flex-direction: column; padding: 4px 6px 14px; }
 .workspace-head { display: flex; align-items: center; gap: 0; height: 28px; margin-bottom: 4px; padding-left: 8px; }
+/* Below the workspaces it is a section like the layers, titled with the name of the open one. */
+.sections > .workspace { flex: 1 1 0; height: auto; min-height: 120px; padding-top: 7px; }
+.sections > .workspace > .workspace-head { margin-bottom: 3px; padding-left: 0; }
+.sections > .workspace > .workspace-head > button { width: 28px; height: 28px; padding: 0; }
 .workspace-head h2 { flex: 1; min-width: 0; margin: 0; display: flex; align-items: center; }
 .workspace-head button { color: var(--muted); }
 .workspace-head button:hover { color: var(--ink); }
@@ -514,6 +522,8 @@ dialog.dialog::backdrop { background: var(--scrim, #16161673); }
 .points { margin: 18px 0 0; padding: 0; list-style: none; display: grid; gap: 12px; }
 .points li { display: grid; grid-template-columns: 16px 1fr; gap: 12px; }
 .points .lucide { width: 16px; height: 16px; margin-top: 1px; color: var(--muted); }
+/* Asks one thing. */
+.dialog.short { width: min(420px, 100%); }
 .foot { flex: none; display: flex; justify-content: flex-end; gap: 8px; padding: 4px 24px 20px; }
 .foot button { min-height: 34px; padding: 4px 16px; }
 /* A dialog is as light as a button in the dark, so its buttons go one step further. */
@@ -795,13 +805,26 @@ main[data-size='small'] .segmented button span { display: none; }
 @media (prefers-reduced-motion: no-preference) { .variable-popup { animation: appear 80ms ease-out; } .variables { animation: settle var(--slow) var(--ease); } }
 
 /* ---------- Pages, and the layers of the open one ---------- */
-.pages { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-/* Long lists of pages scroll by themselves, so the layers keep more than half of the height. */
-.page-section { flex: 0 1 auto; min-height: 36px; max-height: 45%; display: flex; flex-direction: column; padding: 4px 0 8px; border-bottom: 1px solid var(--line-strong); }
+/* Two sections with a line between them that can be dragged. Each scrolls by itself. The upper one is as high as its rows need, up to a
+   limit, or as high as it was dragged. It always leaves the lower one its title and three rows: SECTION in panels.ts has the same numbers. */
+.sections { min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; overflow: hidden auto; }
+.page-section { --most: 45%; flex: none; min-height: 74px; height: var(--pages-height, auto); max-height: min(var(--most), 100% - 120px); display: flex; flex-direction: column; padding: 4px 0 0; }
+/* Six rows and half of the next one, which says that there is more. */
+.page-section.spaces { --most: 219px; height: var(--workspaces-height, auto); }
+:root[style*='--pages-height'] .page-section:not(.spaces), :root[style*='--workspaces-height'] .page-section.spaces { --most: 100%; }
+/* A folded section is only its title, and the other one gets the room. There is nothing to drag then. */
+.sections[data-above-folded] .page-section { min-height: 36px; height: auto; }
+.sections[data-below-folded] .page-section { height: auto; max-height: calc(100% - 44px); }
+/* A wide target around a one pixel line, like the edge of the sidebar. */
+.section-edge { flex: none; height: 7px; margin-top: -7px; position: relative; z-index: 3; cursor: row-resize; touch-action: none; border-bottom: 1px solid var(--line-strong); outline: none; }
+.section-edge:is(:hover, [data-held], :focus-visible) { border-bottom: 2px solid var(--accent); }
+.sections:is([data-above-folded], [data-below-folded]) > .section-edge { pointer-events: none; }
+@media (pointer: coarse) { .section-edge::before { content: ''; position: absolute; inset: -14px 0; } }
 .page-section > header { flex: none; display: flex; align-items: center; height: 28px; margin-bottom: 4px; padding: 0 6px; }
-.pages h2 { flex: 1; margin: 0; font-size: var(--text-m); line-height: 20px; }
-.pages h2 button { height: 24px; padding: 0 6px 0 3px; gap: 5px; font-weight: 600; }
-.pages h2 .lucide { color: var(--muted); }
+.sections h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--text-m); line-height: 20px; }
+.sections h2 button { max-width: 100%; justify-content: flex-start; text-align: left; color: var(--ink); height: 24px; padding: 0 6px 0 3px; gap: 5px; font-weight: 600; }
+.sections h2 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sections h2 .lucide { color: var(--muted); }
 .page-section > header > button { width: 28px; height: 28px; padding: 0; color: var(--muted); }
 .page-section > header > button:is(:hover, [aria-pressed='true']) { color: var(--ink); }
 .page-section > header .muted { min-width: 0; padding-right: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -810,7 +833,8 @@ main[data-size='small'] .segmented button span { display: none; }
 .page-section > .num input { outline: none; }
 .page-section > p { margin: 4px 27px; }
 /* Rows are as high as in the layers, which Pages.tsx counts on. */
-.page-list { position: relative; min-height: 0; margin: 0; overflow: auto; padding: 1px 6px; list-style: none; }
+.page-list { position: relative; min-height: 0; margin: 0; overflow: auto; padding: 1px 6px 8px; list-style: none; }
+.page-list > ul { margin: 0; padding: 0; list-style: none; }
 .page { display: flex; align-items: center; height: var(--control); padding: 0 8px 0 21px; border-radius: var(--radius-s); outline: none; }
 .page:hover, .page[data-menu] { background: var(--soft); }
 .page:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -818,10 +842,8 @@ main[data-size='small'] .segmented button span { display: none; }
 .page .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page input { flex: 1; min-width: 0; height: 22px; border: 0; border-radius: 4px; padding: 0 5px; margin-left: -5px; background: var(--field); outline: 2px solid var(--accent); outline-offset: -1px; }
 .page-drop { position: absolute; left: 12px; right: 10px; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
-.pages .layers { flex: 1 1 0; min-height: 0; padding: 0 6px 16px; }
+.pages .layers { flex: 1 1 0; min-height: 120px; padding: 0 6px 16px; }
+.sections[data-below-folded] > :is(.layers, .workspace):last-child { flex: none; height: auto; min-height: 0; padding-bottom: 4px; }
 /* Stays while the layers scroll, so the two sections are always told apart. Layers.tsx counts on its height. */
 .layers-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; height: 38px; padding-top: 4px; background: var(--bar); }
-/* A folded section is only its title, and the other one gets the room. */
-.pages[data-layers-folded] .layers { flex: none; padding-bottom: 4px; }
-.pages[data-layers-folded] .page-section { max-height: none; }
 .menu.context .sub[role='menu'] { position: fixed; min-width: 168px; max-width: 280px; }

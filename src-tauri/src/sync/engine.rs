@@ -11,6 +11,7 @@
 use super::client::{Client, CloudFile, Failure, Workspace, MAX_DOCUMENT, MAX_FILE};
 use super::now;
 use crate::files::{self, file_name};
+use crate::spaces::{self, cut, key, marked, numbered, split, MARK};
 use crate::workspace::{check_name, is_noise, relocate, rename_new};
 use crate::Reply;
 use serde::{Deserialize, Serialize};
@@ -22,9 +23,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use unicode_normalization::UnicodeNormalization;
 
-/// A hidden file in every synced folder. It says which one it is, so the folder is known after it was renamed or moved,
-/// and an empty folder that took its place is not mistaken for one whose files were all deleted.
-const MARK: &str = ".openpleat-sync";
 /// A file is sent once nothing has changed it for this long,
 pub const QUIET: Duration = Duration::from_secs(2);
 /// or after this long when it never comes to rest, as a board does while somebody draws and it saves itself.
@@ -36,26 +34,44 @@ const FORGETS: u64 = 20 * 24 * 60 * 60 * 1000;
 const CONFLICTS_KEPT: usize = 50;
 
 /// Enough of a file on the disk to notice a change without reading it.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default)]
 pub struct Seen {
     size: u64,
     /// Nanoseconds since 1970. 0 in `Item` when the disk only keeps coarse times, so the file is read once more.
     time: i64,
     /// The number of the file on its disk, which stays when it is renamed. 0 where there is none.
     node: u64,
+    /// When the file was made, where its number alone does not say that it is the same one.
+    #[serde(default)]
+    born: i64,
+    /// It had changed so shortly before that another change could still get the same time.
+    #[serde(skip)]
+    fresh: bool,
 }
+
+impl PartialEq for Seen {
+    fn eq(&self, other: &Seen) -> bool {
+        (self.size, self.time, self.node, self.born) == (other.size, other.time, other.node, other.born)
+    }
+}
+
+/// The clock of files moves in steps, on Linux of up to 10 ms.
+const TICK: i64 = 20_000_000;
 
 impl Seen {
     fn of(meta: &fs::Metadata) -> Seen {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            Seen { size: if meta.is_dir() { 0 } else { meta.len() }, time: if meta.is_dir() { 0 } else { nanos(meta.mtime(), meta.mtime_nsec()) }, node: meta.ino() }
+            let time = if meta.is_dir() { 0 } else { nanos(meta.mtime(), meta.mtime_nsec()) };
+            // Linux gives the number of a deleted file to the next new one. A Mac does not, and changes the other time now and then.
+            let born = if cfg!(target_os = "macos") { 0 } else { meta.created().map_or(0, since_1970) };
+            Seen { size: if meta.is_dir() { 0 } else { meta.len() }, time, node: meta.ino(), born, fresh: is_fresh(time) }
         }
         #[cfg(not(unix))]
         {
-            let time = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as i64);
-            Seen { size: if meta.is_dir() { 0 } else { meta.len() }, time: if meta.is_dir() { 0 } else { time }, node: 0 }
+            let time = if meta.is_dir() { 0 } else { meta.modified().map_or(0, since_1970) };
+            Seen { size: if meta.is_dir() { 0 } else { meta.len() }, time, node: 0, born: 0, fresh: is_fresh(time) }
         }
     }
 
@@ -63,10 +79,35 @@ impl Seen {
         fs::symlink_metadata(path).ok().filter(|m| !m.is_symlink()).map(|m| Seen::of(&m))
     }
 
-    /// On a disk with coarse times another change could follow within the same tick.
+    /// On a disk with coarse times, or right after a change, another one could follow within the same tick.
     fn kept(self) -> Seen {
-        if self.time % 10_000_000 == 0 { Seen { time: 0, ..self } } else { self }
+        if self.fresh || self.time % 10_000_000 == 0 { Seen { time: 0, ..self } } else { self }
     }
+
+    /// Whether it is the same file or folder, whatever its name and content are now.
+    fn is_same(&self, other: &Seen) -> bool {
+        self.node != 0 && self.node == other.node && self.born == other.born && (self.born != 0 || cfg!(target_os = "macos"))
+    }
+}
+
+fn since_1970(time: std::time::SystemTime) -> i64 {
+    time.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i64)
+}
+
+/// When anything about a file last changed.
+#[cfg(unix)]
+fn changed_at(meta: &fs::Metadata) -> i64 {
+    use std::os::unix::fs::MetadataExt;
+    nanos(meta.mtime(), meta.mtime_nsec()).max(nanos(meta.ctime(), meta.ctime_nsec()))
+}
+#[cfg(not(unix))]
+fn changed_at(_: &fs::Metadata) -> i64 {
+    0
+}
+
+/// Asked when a file is looked at. What follows takes a while, and by then it would seem to be old.
+fn is_fresh(time: i64) -> bool {
+    time > since_1970(std::time::SystemTime::now()) - TICK
 }
 
 #[cfg(unix)]
@@ -93,6 +134,15 @@ pub struct Conflict {
     pub at: u64,
 }
 
+/// How far the first download or upload is.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct First {
+    /// `down` or `up`.
+    pub what: String,
+    pub done: usize,
+    pub of: usize,
+}
+
 /// Everything known about one synced folder. Kept in a file of its own.
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -103,6 +153,8 @@ pub struct Folder {
     pub mark: String,
     /// Sync was just switched on: what is missing here is downloaded and never deleted in the cloud.
     pub fresh: bool,
+    /// Set until everything has arrived for the first time, here or in the cloud.
+    pub first: Option<First>,
     seq: u64,
     fetched: u64,
     items: BTreeMap<String, Item>,
@@ -146,6 +198,8 @@ pub struct Job<'a> {
     pub trash: &'a (dyn Fn(&Path) -> Reply<()> + Send + Sync),
     /// Called before anything is sent or received.
     pub busy: &'a (dyn Fn() + Send + Sync),
+    /// Called when the first download or upload has come further.
+    pub moved: &'a (dyn Fn(&First) + Send + Sync),
     pub quiet: Duration,
     /// Ask the cloud for changes. Otherwise only those of the disk are sent.
     pub fetch: bool,
@@ -182,11 +236,6 @@ fn here(text: impl Into<String>) -> Stop {
     Stop::Here(text.into())
 }
 
-/// Desktop systems take names for the same when they differ in case or Unicode form, and so does the cloud.
-fn key(path: &str) -> String {
-    path.nfc().collect::<String>().to_lowercase()
-}
-
 fn plain(name: &str) -> String {
     name.nfc().collect()
 }
@@ -221,19 +270,6 @@ fn hash_file(path: &Path) -> std::io::Result<String> {
     }
 }
 
-/// Splits off the ending, which decides what kind of document a file is.
-fn split(name: &str) -> (&str, &str) {
-    name.rfind('.').filter(|i| *i > 0).map_or((name, ""), |i| name.split_at(i))
-}
-
-fn cut(text: &str, bytes: usize) -> &str {
-    let mut end = text.len().min(bytes);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
-}
-
 /// “Note (conflict, Maya 2026-12-26 14.03).md”
 fn conflict_name(name: &str, person: &str, folder: bool) -> String {
     let (stem, ending) = if folder { (name, "") } else { split(name) };
@@ -243,31 +279,6 @@ fn conflict_name(name: &str, person: &str, folder: bool) -> String {
     let tail = format!(" (conflict, {} {time}){ending}", if person.is_empty() { "this computer" } else { person });
     // The cloud takes 200 bytes, and a number may follow.
     format!("{}{tail}", cut(stem, 195_usize.saturating_sub(tail.len()).max(1)).trim_end())
-}
-
-fn numbered(name: &str, n: usize, folder: bool) -> String {
-    let (stem, ending) = if folder { (name, "") } else { split(name) };
-    if n < 2 { name.into() } else { format!("{stem} {n}{ending}") }
-}
-
-/// Whether a folder is the one with this mark, and really a folder.
-fn marked(path: &Path, mark: &str) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) && fs::read_to_string(path.join(MARK)).is_ok_and(|text| text.lines().next() == Some(mark))
-}
-
-fn find_marked(dir: &Path, inside: &str, mark: &str, depth: usize, found: &mut Vec<String>) {
-    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let Ok(name) = entry.file_name().into_string() else { continue };
-        if is_noise(&name) || !entry.file_type().is_ok_and(|t| t.is_dir()) {
-            continue;
-        }
-        let path = join(inside, &name);
-        if marked(&entry.path(), mark) {
-            found.push(path);
-        } else if depth > 0 {
-            find_marked(&entry.path(), &path, mark, depth - 1, found);
-        }
-    }
 }
 
 impl Folder {
@@ -291,46 +302,15 @@ impl Folder {
         Ok(())
     }
 
-    /// Finds the folder in the library: where it was, or wherever its mark went. None when it is gone.
-    pub fn locate(&mut self, library: &Path) -> Option<PathBuf> {
-        let there = |path: &str| library.join(path.split('/').collect::<PathBuf>());
-        let known = !self.path.is_empty() && self.path.split('/').all(|p| !p.is_empty() && p != "." && p != "..");
-        if !known || !marked(&there(&self.path), &self.mark) {
-            let mut found = Vec::new();
-            find_marked(library, "", &self.mark, 4, &mut found);
-            // Two of them are a folder and its copy, and nobody can tell which one is meant.
-            let [path] = found.as_slice() else {
-                self.root = None;
-                return None;
-            };
-            self.path = path.clone();
-        }
-        self.root = Some(there(&self.path));
-        self.root.clone()
+    /// A folder that begins to be synced, with nothing known about it. What is missing in it is downloaded.
+    pub fn begin(path: &str, mark: &str, what: &'static str) -> Folder {
+        Folder { path: path.into(), mark: mark.into(), fresh: true, first: Some(First { what: what.into(), done: 0, of: 0 }), ..Folder::default() }
     }
 
-    /// Makes a folder with the name of the workspace. One that already holds something is never used.
-    pub fn make(library: &Path, workspace: &str, mark: &str) -> Reply<Folder> {
-        let clean: String = plain(workspace).chars().map(|c| if c.is_control() || "/\\:<>\"|?*".contains(c) { '-' } else { c }).collect();
-        let clean = cut(clean.trim_matches([' ', '.']), 120).trim_end_matches([' ', '.']);
-        let name = if check_name(clean).is_ok() { clean } else { "Workspace" };
-        for n in 1.. {
-            let name = numbered(name, n, true);
-            let path = library.join(&name);
-            match fs::create_dir(&path) {
-                Ok(()) => {}
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                    let empty = fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) && fs::read_dir(&path).is_ok_and(|mut d| d.all(|e| e.is_ok_and(|e| e.file_name() == ".DS_Store")));
-                    if !empty {
-                        continue;
-                    }
-                }
-                Err(e) => return Err(format!("The folder “{name}” could not be made. {}", files::explain(&e))),
-            }
-            fs::write(path.join(MARK), format!("{mark}\nOpenpleat knows by this file that the folder is synced. Leave it here.\n")).map_err(|e| format!("The folder “{name}” could not be used. {}", files::explain(&e)))?;
-            return Ok(Folder { path: name, mark: mark.into(), root: Some(path), ..Folder::default() });
-        }
-        unreachable!()
+    /// Finds the folder in the library: where it was, or wherever its mark went. None when it is gone.
+    pub fn locate(&mut self, library: &Path) -> Option<PathBuf> {
+        self.root = spaces::locate(library, &mut self.path, &self.mark);
+        self.root.clone()
     }
 
     /// The person asked for another try.
@@ -445,14 +425,22 @@ impl Disk {
                     disk.notes.push(format!("“{path}” is not synced here. It is, or was copied from, the folder of a workspace itself."));
                     disk.off.insert(k);
                 } else {
-                    #[cfg(unix)]
-                    let changed = { use std::os::unix::fs::MetadataExt; nanos(meta.mtime(), meta.mtime_nsec()).max(nanos(meta.ctime(), meta.ctime_nsec())) };
-                    #[cfg(not(unix))]
-                    let changed = 0;
                     if meta.is_dir() {
                         todo.push(path.clone());
                     }
-                    disk.all.insert(k, Found { path, folder: meta.is_dir(), seen: Seen::of(&meta), changed });
+                    disk.all.insert(k, Found { path, folder: meta.is_dir(), seen: Seen::of(&meta), changed: changed_at(&meta) });
+                }
+            }
+        }
+        // Once the clock has gone on, whatever is written while this run works gets another time, and is noticed.
+        let soon = since_1970(std::time::SystemTime::now()) + TICK;
+        if disk.all.values().any(|f| f.seen.fresh && f.seen.time < soon) {
+            std::thread::sleep(Duration::from_nanos(TICK as u64));
+            for found in disk.all.values_mut().filter(|f| f.seen.fresh) {
+                if let Ok(meta) = fs::symlink_metadata(root.join(&found.path)) {
+                    if meta.is_file() {
+                        (found.seen, found.changed) = (Seen::of(&meta), changed_at(&meta));
+                    }
                 }
             }
         }
@@ -515,7 +503,7 @@ pub async fn run(job: &Job<'_>, f: &mut Folder) -> Done<Outcome> {
     f.mend();
     let Some(root) = f.locate(job.library) else {
         let name = if f.path.is_empty() { &job.workspace.name } else { last(&f.path) };
-        return Err(here(format!("The folder “{name}” is not in your library any more. Put it back, or switch sync of “{}” off and on to download it again.", job.workspace.name)));
+        return Err(here(format!("The folder “{name}” is not in your library any more. Put it back, or remove “{}” from this computer and download it again.", job.workspace.name)));
     };
     let mut run = Run { job, f, root, disk: Disk::default(), at: HashMap::new(), who: HashMap::new(), out: Outcome::default(), again: false, fetched: false };
     let look = job.look || run.f.fresh || run.f.memory.looked.is_none_or(|t| t.elapsed() > AGAIN);
@@ -547,11 +535,71 @@ pub async fn run(job: &Job<'_>, f: &mut Folder) -> Done<Outcome> {
         }
     }
     let mut out = run.out;
+    if out.wait.is_none() {
+        f.first = None;
+    }
     let mut known = HashSet::new();
     out.notes.retain(|n| known.insert(n.clone()));
     f.memory.looked = (out.wait.is_none()).then(Instant::now);
     (f.memory.notes, f.memory.hint) = (out.notes.clone(), out.hint.clone());
     Ok(out)
+}
+
+/// What of a folder has not reached the cloud.
+#[derive(Debug, PartialEq, Default)]
+pub struct Unsent {
+    /// New, changed, renamed or moved here.
+    pub changed: usize,
+    /// Deleted here.
+    pub gone: usize,
+    /// What is never sent, such as links and the folder of another workspace.
+    pub never: usize,
+}
+
+/// Compares the disk with what both sides last had, without asking the cloud.
+pub fn unsent(job: &Job<'_>, f: &mut Folder) -> Done<Unsent> {
+    f.mend();
+    let Some(root) = f.locate(job.library) else { return Err(here(format!("The folder of “{}” is not in your library any more.", job.workspace.name))) };
+    let mut run = Run { job, f, root, disk: Disk::default(), at: HashMap::new(), who: HashMap::new(), out: Outcome::default(), again: false, fetched: false };
+    run.look()?;
+    Ok(Unsent { changed: run.differs(), gone: run.missing().len(), never: run.disk.off.len() })
+}
+
+/// The most a file can have in the cloud. Documents are open in a room there, so they are kept smaller.
+fn limit(path: &str) -> u64 {
+    if files::kind_of(Path::new(path)).is_some() { MAX_DOCUMENT } else { MAX_FILE }
+}
+
+/// What would be uploaded, for the person to know before it happens.
+#[derive(Serialize, Debug, PartialEq, Default, Clone)]
+pub struct Measure {
+    pub files: usize,
+    pub bytes: u64,
+    /// Files and documents the cloud does not take because of their size.
+    pub large: usize,
+    pub documents: usize,
+}
+
+/// `but` are the folders of other workspaces.
+pub fn measure(dir: &Path, but: &[PathBuf]) -> Measure {
+    let (mut all, mut todo) = (Measure::default(), vec![dir.to_path_buf()]);
+    while let Some(dir) = todo.pop() {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let (path, Ok(meta)) = (entry.path(), entry.metadata()) else { continue };
+            let name = file_name(&path);
+            if check_name(&name).is_err() || but.contains(&path) {
+                continue;
+            }
+            if meta.is_dir() {
+                todo.push(path);
+            } else if meta.is_file() && meta.len() <= limit(&name) {
+                (all.files, all.bytes) = (all.files + 1, all.bytes + meta.len());
+            } else if meta.is_file() {
+                *(if limit(&name) == MAX_DOCUMENT { &mut all.documents } else { &mut all.large }) += 1;
+            }
+        }
+    }
+    all
 }
 
 impl Run<'_> {
@@ -571,6 +619,19 @@ impl Run<'_> {
         }
         full.push(name);
         Ok(full)
+    }
+
+    fn count(&mut self) {
+        let Some(first) = &mut self.f.first else { return };
+        let (files, pending) = (|id: &String| !self.f.items[id].folder, &self.f.pending);
+        (first.done, first.of) = if first.what == "up" {
+            let there = self.disk.all.iter().filter(|(_, d)| !d.folder && d.seen.size <= limit(&d.path));
+            there.fold((0, 0), |(done, of), (k, _)| (done + usize::from(self.who.contains_key(k)), of + 1))
+        } else {
+            let done = self.f.items.keys().filter(|id| files(id) && !pending.contains_key(*id)).count();
+            (done, done + pending.values().filter(|p| !p.deleted && !p.folder()).count())
+        };
+        (self.job.moved)(first);
     }
 
     fn touch(&mut self, path: &str) {
@@ -713,7 +774,7 @@ impl Run<'_> {
                 if !item.folder || self.at.contains_key(id) {
                     continue;
                 }
-                if let Some(k) = folders.get(&item.seen.node).filter(|k| !self.who.contains_key(*k)).cloned() {
+                if let Some(k) = folders.get(&item.seen.node).filter(|k| !self.who.contains_key(*k) && item.seen.is_same(&self.disk.all[*k].seen)).cloned() {
                     self.claim(id, k);
                     found = true;
                 }
@@ -731,7 +792,7 @@ impl Run<'_> {
         let files = numbers(&self.disk, false);
         for id in &missing {
             let item = &self.f.items[id];
-            if let Some(k) = files.get(&item.seen.node).filter(|k| !self.who.contains_key(*k) && fits(item, k)).cloned() {
+            if let Some(k) = files.get(&item.seen.node).filter(|k| !self.who.contains_key(*k) && item.seen.is_same(&self.disk.all[*k].seen) && fits(item, k)).cloned() {
                 self.claim(id, k);
             }
         }
@@ -766,7 +827,9 @@ impl Run<'_> {
             }
         }
         let hash = hash_file(&self.full(&found.path)?).map_err(|e| files::explain(&e))?;
-        self.f.memory.hashes.insert(key.into(), (found.seen, hash.clone()));
+        if !found.seen.fresh {
+            self.f.memory.hashes.insert(key.into(), (found.seen, hash.clone()));
+        }
         Ok(hash)
     }
 
@@ -795,7 +858,7 @@ impl Run<'_> {
         if self.job.workspace.role == "viewer" || gone <= 10 || gone * 2 <= files {
             return Ok(());
         }
-        Err(here(format!("{gone} of {files} files are gone from “{}” on this computer. Nothing was deleted in the cloud. Put them back, or switch sync of this workspace off and on to download them again.", last(&self.f.path))))
+        Err(here(format!("{gone} of {files} files are gone from “{}” on this computer. Nothing was deleted in the cloud. Put them back, or remove the workspace from this computer and download it again.", last(&self.f.path))))
     }
 
     /// Sync was switched on for a folder that was synced before. What is missing in it is not a wish to delete it.
@@ -814,6 +877,7 @@ impl Run<'_> {
 
     async fn receive(&mut self) -> Done<()> {
         let mut force = false;
+        self.count();
         loop {
             let before = self.f.pending.len();
             let mut todo: Vec<CloudFile> = self.f.pending.values().filter(|p| !p.deleted).cloned().collect();
@@ -832,6 +896,7 @@ impl Run<'_> {
                     Took::Done => {
                         self.f.pending.remove(&file.id);
                         self.f.memory.skipped.remove(&file.id);
+                        self.count();
                     }
                     Took::Wait => waiting += 1,
                     Took::Skip(why) => {
@@ -1313,6 +1378,7 @@ impl Run<'_> {
         self.out.notes.extend(notes);
         let ws = self.job.workspace.id.clone();
         let keys: Vec<String> = self.disk.all.keys().cloned().collect();
+        self.count();
         for k in keys {
             let Found { path, folder, seen, .. } = self.disk.all[&k].clone();
             let parent = match parent_of(&k) {
@@ -1380,8 +1446,8 @@ impl Run<'_> {
                 }
                 continue;
             }
-            let (limit, words) = if files::kind_of(Path::new(&path)).is_some() { (MAX_DOCUMENT, "A document can have at most 25 MB in the cloud.") } else { (MAX_FILE, "A file can have at most 95 MB in the cloud.") };
-            if seen.size > limit {
+            if seen.size > limit(&path) {
+                let words = if limit(&path) == MAX_DOCUMENT { "A document can have at most 25 MB in the cloud." } else { "A file can have at most 95 MB in the cloud." };
                 self.note(format!("“{path}” is too large to sync. {words}"));
                 continue;
             }
@@ -1413,6 +1479,7 @@ impl Run<'_> {
                     self.f.sent.remove(&k);
                     self.f.items.insert(file.id.clone(), Item { parent, name: file.name.clone(), local: last(&path).into(), folder, version: Some(version.clone()), seen: seen.kept() });
                     self.claim(&file.id, k);
+                    self.count();
                     if file.version.as_ref() != Some(&version) {
                         // People have the document open, and theirs went into it as well. The result comes back.
                         self.heard(file);
@@ -1479,17 +1546,19 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// What is here and not in the cloud, or not as it is here.
+    fn differs(&mut self) -> usize {
+        let files: Vec<(String, Found)> = self.disk.all.iter().map(|(k, f)| (k.clone(), f.clone())).collect();
+        files.into_iter().map(|(k, found)| match self.who.get(&k).cloned() {
+            None => 1,
+            Some(id) => usize::from(self.usual(&id).map(|p| key(&p)) != Some(k.clone()) || !found.folder && !self.untouched(&id, &k)),
+        }).sum()
+    }
+
     /// A viewer can't send anything. What was changed here stays, and is mentioned.
     fn only_look(&mut self) -> Done<()> {
         self.look()?;
-        let mut count = self.missing().len();
-        let files: Vec<(String, Found)> = self.disk.all.iter().map(|(k, f)| (k.clone(), f.clone())).collect();
-        for (k, found) in files {
-            count += match self.who.get(&k).cloned() {
-                None => 1,
-                Some(id) => usize::from(self.usual(&id).map(|p| key(&p)) != Some(k.clone()) || !found.folder && !self.untouched(&id, &k)),
-            };
-        }
+        let count = self.missing().len() + self.differs();
         let name = &self.job.workspace.name;
         self.out.hint = (count > 0).then(|| format!("You can only view “{name}”. What you changed in its folder stays on this computer ({count} {}).", if count == 1 { "item" } else { "items" }));
         Ok(())
@@ -1508,18 +1577,5 @@ mod tests {
         assert!(conflict_name("Folder.v2", "", true).starts_with("Folder.v2 (conflict, this computer 20"));
         assert!(conflict_name(&format!("{}.md", "é".repeat(120)), &"ü".repeat(90), false).len() <= 195);
         assert_eq!((numbered("a.b.md", 2, false).as_str(), numbered("a.b", 3, true).as_str()), ("a.b 2.md", "a.b 3"));
-    }
-
-    #[test]
-    fn folders_never_merge_with_what_is_there() {
-        let library = tempfile::tempdir().unwrap();
-        let make = |name: &str, mark: &str| Folder::make(library.path(), name, mark).unwrap().path;
-        fs::create_dir(library.path().join("Team")).unwrap();
-        // An empty folder is as good as a new one.
-        assert_eq!(make("Team", "a"), "Team");
-        assert_eq!(make("Team", "b"), "Team 2");
-        for (name, folder) in [("a/b: c", "a-b- c"), ("..", "Workspace"), ("CON", "Workspace 2"), ("", "Workspace 3"), (" x. ", "x")] {
-            assert_eq!(make(name, "c"), folder);
-        }
     }
 }

@@ -7,7 +7,9 @@ use hyper_util::rt::TokioIo;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
+use places::Look;
 use std::fs;
+use std::io::Write;
 
 const WS: &str = "team";
 type Tree = BTreeMap<String, String>;
@@ -47,6 +49,8 @@ struct Cloud {
     room: Option<(String, String)>,
     /// Happens while a content is on its way.
     meanwhile: Option<Box<dyn FnOnce() + Send>>,
+    /// Workspaces made by the app: id and slug.
+    slugs: Vec<(String, String)>,
     /// Somebody else writes this to a file at the moment it is asked to be deleted.
     late: Option<&'static str>,
 }
@@ -173,6 +177,31 @@ impl Cloud {
                 ["sign-out"] => {
                     let known = bearer.is_some_and(|t| self.tokens.remove(t).is_some());
                     ok(json!({ "success": known }))
+                }
+                ["organization", what] => {
+                    let failed = |status: u16, code: &str| (status, json!({ "code": code, "message": "In the words of the library." }), None);
+                    let Some(user) = bearer.and_then(|t| self.tokens.get(t)).cloned() else { return no("signed-out") };
+                    match what {
+                        "create" => {
+                            let (name, slug) = (json["name"].as_str().unwrap(), json["slug"].as_str().unwrap());
+                            if name.contains(['/', '\\']) { return failed(400, "BAD_NAME") }
+                            if self.roles.keys().filter(|(u, _)| *u == user).count() >= 5 { return failed(403, "YOU_HAVE_REACHED_THE_MAXIMUM_NUMBER_OF_ORGANIZATIONS") }
+                            if self.slugs.iter().any(|(_, s)| s == slug) { return failed(400, "ORGANIZATION_ALREADY_EXISTS") }
+                            let id = format!("made{}", self.slugs.len() + 1);
+                            self.slugs.push((id.clone(), slug.into()));
+                            self.names.insert(id.clone(), name.into());
+                            self.roles.insert((user, id.clone()), "owner".into());
+                            ok(json!({ "id": id, "name": name, "slug": slug, "logo": null, "members": [] }))
+                        }
+                        "list" => ok(self.roles.keys().filter(|(u, _)| *u == user).map(|(_, w)| json!({ "id": w, "name": self.names.get(w), "slug": self.slugs.iter().find(|(id, _)| id == w).map_or(w, |(_, s)| s) })).collect()),
+                        "update" => {
+                            let id = json["organizationId"].as_str().unwrap().to_owned();
+                            if self.roles.get(&(user, id.clone())).is_none_or(|r| r != "owner") { return failed(403, "YOU_ARE_NOT_ALLOWED_TO_UPDATE_THIS_ORGANIZATION") }
+                            self.names.insert(id.clone(), json["data"]["name"].as_str().unwrap().into());
+                            ok(json!({ "id": id }))
+                        }
+                        _ => no("not-found"),
+                    }
                 }
                 _ => no("not-found"),
             };
@@ -347,7 +376,10 @@ impl Computer {
         let dir = tempfile::Builder::new().prefix("sync").tempdir().unwrap();
         fs::create_dir_all(dir.path().join("library")).unwrap();
         fs::create_dir_all(dir.path().join("trash")).unwrap();
-        let folder = Folder::make(&files::resolve(&dir.path().join("library")), "Team", &format!("mark-{person}")).unwrap();
+        let mark = format!("mark-{person}");
+        let path = crate::spaces::make(&files::resolve(&dir.path().join("library")), "Team", &mark).unwrap();
+        let mut folder = Folder::begin(&path, &mark, "down");
+        (folder.fresh, folder.first) = (false, None);
         Computer { dir, folder, cloud: Client::new(&server.url(), &format!("{person}-token")).unwrap(), person: person.into(), role: if person == "vic" { "viewer" } else { "member" } }
     }
 
@@ -365,7 +397,7 @@ impl Computer {
             fs::rename(p, trash.join(format!("{n} {}", files::file_name(p)))).map_err(|e| e.to_string())
         };
         let workspace = Workspace { id: WS.into(), name: "Team".into(), role: self.role.into() };
-        let job = Job { cloud: &self.cloud, workspace: &workspace, library: &library, person: &self.person, trash: &to_trash, busy: &|| (), quiet, fetch, look };
+        let job = Job { cloud: &self.cloud, workspace: &workspace, library: &library, person: &self.person, trash: &to_trash, busy: &|| (), moved: &|_| (), quiet, fetch, look };
         engine::run(&job, &mut self.folder).await
     }
     async fn try_sync(&mut self) -> Result<Outcome, Stop> {
@@ -587,6 +619,26 @@ async fn work_that_goes_on_during_a_download_is_kept() {
 }
 
 #[tokio::test]
+async fn quick_work_during_a_download_is_kept() {
+    let server = Server::start().await;
+    let mut a = Computer::new(&server, "maya");
+    for i in 0..15 {
+        let (base, theirs, mine) = (format!("base {i:02}"), format!("them {i:02}"), format!("mine {i:02}"));
+        a.put("note.md", &base);
+        a.sync().await;
+        server.put("note.md", &theirs);
+        // Saved right before sync looks, and once more with the same size while it downloads.
+        a.put("note.md", &base);
+        let note = a.at("note.md");
+        let text = mine.clone();
+        server.with(|c| c.meanwhile = Some(Box::new(move || fs::write(note, text).unwrap())));
+        a.sync().await;
+        let all = same(&server, &mut [&mut a]).await;
+        assert!(all.values().any(|v| *v == mine) && all.values().any(|v| *v == theirs), "{i}: {all:?}");
+    }
+}
+
+#[tokio::test]
 async fn an_edit_wins_over_a_deletion() {
     let server = Server::start().await;
     let mut a = Computer::new(&server, "maya");
@@ -637,6 +689,41 @@ async fn an_edit_at_the_moment_of_a_deletion_comes_back() {
     server.with(|c| c.late = Some("2"));
     a.sync().await;
     assert_eq!(same(&server, &mut [&mut a]).await, tree([("note.md", "2")]));
+}
+
+#[tokio::test]
+async fn a_change_within_the_same_tick_is_noticed() {
+    let server = Server::start().await;
+    let mut a = Computer::new(&server, "maya");
+    // Both writes get the same time, as on Linux when they are a few milliseconds apart.
+    let time = SystemTime::now() + Duration::from_secs(60);
+    for text in ["1", "2", "3"] {
+        a.put("note.md", text);
+        fs::File::options().write(true).open(a.at("note.md")).unwrap().set_modified(time).unwrap();
+        a.sync().await;
+        assert_eq!(server.tree()["note.md"], text);
+    }
+}
+
+/// Most disks of Linux give the number of a deleted file to the next one.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_new_file_is_not_the_deleted_one_renamed() {
+    let server = Server::start().await;
+    let mut a = Computer::new(&server, "maya");
+    for i in 0..20 {
+        let (old, new) = (format!("old {i}.md"), format!("new {i}.md"));
+        a.put(&old, "secret");
+        a.sync().await;
+        let id = server.with(|c| c.id(&old));
+        tokio::time::sleep(Duration::from_millis(12)).await;
+        a.rm(&old);
+        a.put(&new, "something else");
+        a.sync().await;
+        assert_ne!(server.with(|c| c.id(&new)), id, "a link to the old one would show the new one");
+        a.rm(&new);
+        a.sync().await;
+    }
 }
 
 #[tokio::test]
@@ -1009,10 +1096,15 @@ struct Desk {
     core: Arc<Core>,
     opened: Arc<Mutex<Vec<String>>>,
     told: Arc<Mutex<Vec<Status>>>,
+    lists: Arc<Mutex<Vec<Vec<Space>>>>,
+    moved: Arc<Mutex<Vec<(PathBuf, Option<PathBuf>)>>>,
 }
 
 fn desk(server: &Server, dir: tempfile::TempDir) -> Desk {
     let (opened, told) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(vec![])));
+    let (lists, moved) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(vec![])));
+    let (l, m) = (lists.clone(), moved.clone());
+    let home = files::resolve(dir.path()).join("home");
     let (o, t, library, data, trash) = (opened.clone(), told.clone(), dir.path().join("library"), dir.path().join("data"), dir.path().join("trash"));
     fs::create_dir_all(&library).unwrap();
     fs::create_dir_all(&trash).unwrap();
@@ -1025,12 +1117,17 @@ fn desk(server: &Server, dir: tempfile::TempDir) -> Desk {
         touched: Box::new(|_| ()),
         browse: Box::new(move |l| o.lock().unwrap().push(l.into())),
         visible: Box::new(|| true),
+        spaces: Box::new(move |all| l.lock().unwrap().push(all.to_vec())),
+        moved: Box::new(move |from, to| m.lock().unwrap().push((from.into(), to.map(Into::into)))),
+        known: Known::default(),
+        outside: Outside::default(),
+        home: Some(home),
     };
     let mut core = Arc::into_inner(Core::new(host, Ok(server.url()), Place::File(data.join("session")))).unwrap();
     (core.quiet, core.second) = (Duration::from_millis(50), Duration::from_millis(20));
     let core = Arc::new(core);
     tokio::spawn(core.clone().live());
-    Desk { dir, core, opened, told }
+    Desk { dir, core, opened, told, lists, moved }
 }
 
 impl Desk {
@@ -1058,6 +1155,100 @@ impl Desk {
     fn library(&self) -> Tree {
         list(&self.dir.path().join("library"))
     }
+    fn at(&self, path: &str) -> PathBuf {
+        files::resolve(&self.dir.path().join("library")).join(path)
+    }
+    fn put(&self, path: &str, text: &str) {
+        fs::create_dir_all(self.at(path).parent().unwrap()).unwrap();
+        fs::write(self.at(path), text).unwrap();
+    }
+    /// The app ends here and now, and another one starts with what was stored. `change` is what is different by then.
+    async fn restart(self, server: &Server, change: impl FnOnce(&Path)) -> Desk {
+        let Desk { dir, core, .. } = self;
+        let _over = core.take().await;
+        // A run that is under way may not write any more, so the next one works on a copy.
+        let copy = tempfile::tempdir().unwrap();
+        for part in ["library", "data", "trash"] {
+            fs::rename(dir.path().join(part), copy.path().join(part)).unwrap();
+        }
+        change(copy.path());
+        std::mem::forget(_over);
+        desk(server, copy)
+    }
+    /// The same, with everything in its place, for paths that are stored in full.
+    async fn restart_here(self, server: &Server) -> Desk {
+        self.restart_at(server, || (), |_| ()).await
+    }
+    async fn restart_at(self, server: &Server, change: impl FnOnce(), book: impl FnOnce(&mut Value)) -> Desk {
+        let Desk { dir, core, .. } = self;
+        // Nothing of the old one goes on, because it never gets the store again.
+        std::mem::forget(core.take().await);
+        change();
+        edit(dir.path(), "workspaces.json", book);
+        desk(server, dir)
+    }
+    async fn list(&self) -> Vec<Space> {
+        self.core.list().await
+    }
+    /// The list in short.
+    async fn shown(&self) -> Vec<String> {
+        self.list().await.iter().map(|s| {
+            let marks = [(s.kind == "local" && s.id != "mine", "local"), (s.away, "away"), (s.out, "out"), (s.gone, "gone")];
+            let words: Vec<_> = marks.iter().filter(|(on, _)| *on).map(|(_, w)| *w).collect();
+            if words.is_empty() { s.name.clone() } else { format!("{} ({})", s.name, words.join(", ")) }
+        }).collect()
+    }
+    async fn row(&self, name: &str) -> Space {
+        self.list().await.into_iter().find(|s| s.name == name && !s.away).unwrap_or_else(|| panic!("no {name} on the list"))
+    }
+    async fn rest(&self) {
+        self.until("the sync to rest", |s| s.state == "idle" && s.last_synced.is_some()).await;
+    }
+    /// A whole run that began just now.
+    async fn one_run(&self, server: &Server) {
+        self.rest_or_idle().await;
+        let before = server.with(|c| c.asked);
+        self.asking("a run", |s| server.with(|c| c.asked) > before && s.state == "idle").await;
+    }
+    /// Asks for a run until it has taken notice of what changed.
+    async fn asking(&self, what: &str, check: impl Fn(&Status) -> bool) {
+        for _ in 0..10 {
+            self.core.now().await;
+            // Asked again and again, a slow computer would never come to rest.
+            for _ in 0..50 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                if check(&self.core.status()) {
+                    return;
+                }
+            }
+        }
+        panic!("asked for {what}, found {:?}", self.core.status());
+    }
+    async fn rest_or_idle(&self) {
+        self.until("the sync to rest", |s| s.state == "idle").await;
+    }
+    async fn restart_without_trash(self, server: &Server) {
+        fs::create_dir(self.dir.path().join("trash")).unwrap();
+        let d = self.restart(server, |_| ()).await;
+        assert_eq!(d.shown().await, ["My workspace", "Team"]);
+    }
+    /// Names in the library that belong to other workspaces.
+    fn hidden(&self) -> Vec<String> {
+        let mut all: Vec<_> = crate::spaces::taken(&self.at(""), &self.core.host.known).into_iter().collect();
+        all.sort();
+        all
+    }
+    fn trash(&self) -> Tree {
+        list(&self.dir.path().join("trash"))
+    }
+}
+
+/// Changes a file with the state of the app, as if it had been written at another moment.
+fn edit(root: &Path, file: &str, change: impl FnOnce(&mut Value)) {
+    let path = root.join("data").join(file);
+    let mut value = fs::read(&path).ok().map_or(json!({}), |b| serde_json::from_slice(&b).unwrap());
+    change(&mut value);
+    fs::write(path, value.to_string()).unwrap();
 }
 
 #[tokio::test]
@@ -1157,31 +1348,11 @@ async fn starts_again_with_what_was_kept() {
     let status = d.until("the message", |s| s.state == "error").await;
     assert!(status.error.unwrap().starts_with("“Team” is not synced any more.") && status.workspaces.is_empty());
     assert_eq!(d.library().len(), 2);
-}
-
-#[tokio::test]
-async fn switching_off_and_on_never_deletes() {
-    let server = Server::start().await;
-    for i in 0..12 {
-        server.put(&format!("{i}.md"), &i.to_string());
-    }
-    let d = Desk::new(&server);
-    d.sign_in(&server, "maya").await;
-    d.core.set_workspace(WS, true).await.unwrap();
-    d.until("the first sync", |s| s.last_synced.is_some()).await;
-    let team = d.dir.path().join("library/Team");
-    let status = d.core.set_workspace(WS, false).await.unwrap();
-    assert!(!status.workspaces[0].synced && status.workspaces[0].folder.is_some());
-    for i in 0..12 {
-        fs::remove_file(team.join(format!("{i}.md"))).unwrap();
-    }
-    fs::write(team.join("new.md"), "new").unwrap();
-    d.core.set_workspace(WS, true).await.unwrap();
-    for _ in 0..300 {
-        if server.tree().len() == 13 && d.library().len() == 14 { break }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert_eq!((server.tree().len(), d.library().len()), (13, 14));
+    // Its folder is a local workspace from then on. With access again, the one of the cloud is there beside it.
+    assert_eq!(d.shown().await, ["My workspace", "Team (local)"]);
+    server.with(|c| c.roles.insert(("maya".to_owned(), WS.to_owned()), "member".into()));
+    d.asking("the access", |s| s.state == "idle" && !s.workspaces.is_empty()).await;
+    assert_eq!(d.shown().await, ["My workspace", "Team (local)", "Team (away)"]);
 }
 
 #[tokio::test]
@@ -1229,4 +1400,907 @@ async fn the_answer_of_the_browser_is_waited_for() {
     let before = server.with(|c| c.polled.len());
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(server.with(|c| c.polled.len()), before);
+}
+
+// ---- Workspaces
+
+#[tokio::test]
+async fn local_workspaces_are_made_named_and_put_in_the_trash() {
+    let server = Server::start().await;
+    let d = Desk::new(&server);
+    assert_eq!(d.shown().await, ["My workspace"]);
+    assert_eq!(d.list().await[0].folder, Some(d.at("").components().collect()));
+    d.put("own.md", "own");
+    d.put("Sketches/x.md", "an ordinary folder");
+    let id = d.core.create(None).await.unwrap();
+    d.core.create(None).await.unwrap();
+    assert_eq!(d.shown().await, ["My workspace", "New workspace (local)", "New workspace 2 (local)"]);
+    d.put("New workspace/a.md", "a");
+    // A new name goes for the folder as well, and never into one that is there.
+    d.core.rename(&id, "Sketches").await.unwrap();
+    let row = d.row("Sketches").await;
+    assert_eq!((row.id.as_str(), row.folder.clone()), (id.as_str(), Some(d.at("Sketches 2"))));
+    assert!(d.moved.lock().unwrap().contains(&(d.at("New workspace"), Some(d.at("Sketches 2")))));
+    assert_eq!(d.hidden(), ["New workspace 2", "Sketches 2"]);
+    for (id, name) in [(id.as_str(), " "), (id.as_str(), &"x".repeat(81)), ("nope", "x")] {
+        assert!(d.core.rename(id, name).await.is_err());
+    }
+    d.core.rename("mine", "Desk").await.unwrap();
+    assert!(d.core.remove("mine").await.is_err());
+
+    let d = d.restart(&server, |_| ()).await;
+    assert_eq!(d.shown().await, ["Desk", "Sketches (local)", "New workspace 2 (local)"]);
+    d.core.remove(&id).await.unwrap();
+    assert_eq!(d.trash(), tree([("Sketches 2/", ""), ("Sketches 2/a.md", "a")]));
+    assert_eq!(d.library(), tree([("own.md", "own"), ("Sketches/", ""), ("Sketches/x.md", "an ordinary folder"), ("New workspace 2/", "")]));
+    assert_eq!(d.moved.lock().unwrap().last(), Some(&(d.at("Sketches 2"), None)));
+    assert_eq!((d.shown().await.len(), server.with(|c| c.asked)), (2, 0));
+}
+
+#[tokio::test]
+async fn names_play_no_tricks_with_paths() {
+    let server = Server::start().await;
+    let d = Desk::new(&server);
+    for name in ["../../evil", "/etc/passwd", "..", ".hidden", "CON", "a/b\\c:d", "nul.txt", "node_modules", "😀 Plans?"] {
+        let id = d.core.create(Some(name)).await.unwrap();
+        let folder = d.row(name).await.folder.unwrap();
+        assert_eq!(folder.parent().unwrap(), d.at("").components().collect::<PathBuf>(), "{name}");
+        assert!(folder.is_dir() && workspace::check_name(&files::file_name(&folder)).is_ok(), "{folder:?}");
+        d.core.rename(&id, "../up").await.unwrap();
+        let folder = d.list().await.into_iter().find(|s| s.id == id).unwrap().folder.unwrap();
+        assert!(folder.parent() == Some(&d.at("").components().collect::<PathBuf>()) && files::file_name(&folder).starts_with("-up"), "{folder:?}");
+    }
+    assert_eq!(fs::read_dir(d.dir.path()).unwrap().count(), 3, "nothing beside the library");
+}
+
+#[tokio::test]
+async fn folders_that_were_changed_outside_are_found_or_said_to_be_gone() {
+    let server = Server::start().await;
+    let d = Desk::new(&server);
+    let (a, b) = (d.core.create(Some("Garden")).await.unwrap(), d.core.create(Some("Letters")).await.unwrap());
+    d.put("Garden/a.md", "a");
+    // While the app runs.
+    fs::rename(d.at("Garden"), d.at("Beds")).unwrap();
+    assert_eq!(d.row("Garden").await.folder, Some(d.at("Beds")));
+    assert!(d.moved.lock().unwrap().contains(&(d.at("Garden"), Some(d.at("Beds")))));
+    // And while it does not.
+    let d = d.restart(&server, |root| {
+        fs::create_dir(root.join("library/Work")).unwrap();
+        fs::rename(root.join("library/Beds"), root.join("library/Work/Beds")).unwrap();
+        fs::rename(root.join("library/Letters"), root.join("Letters")).unwrap();
+        // Something else that has the name is not touched and is not it.
+        fs::create_dir(root.join("library/Letters")).unwrap();
+    }).await;
+    assert_eq!(d.shown().await, ["My workspace", "Garden (local)", "Letters (local, gone)"]);
+    assert_eq!((d.row("Garden").await.folder, d.hidden()), (Some(d.at("Work/Beds")), vec![]));
+    assert!(d.core.make_cloud(&b).await.is_err() && d.core.measure(&b).is_err());
+    assert!(fs::read_dir(d.at("Letters")).unwrap().next().is_none(), "nothing was made in its place");
+    // It comes back.
+    fs::rename(d.dir.path().join("Letters"), d.at("Old letters")).unwrap();
+    assert_eq!(d.row("Letters").await.folder, Some(d.at("Old letters")));
+    // Deleted for good, it can only be taken off the list.
+    fs::remove_dir_all(d.at("Old letters")).unwrap();
+    d.core.remove(&b).await.unwrap();
+    assert_eq!(d.shown().await, ["My workspace", "Garden (local)"]);
+    assert!(d.at("Letters").is_dir() && d.trash().is_empty());
+
+    // The folder of another workspace inside one would go to the trash with it.
+    d.core.create(Some("Outer")).await.unwrap();
+    fs::rename(d.at("Work/Beds"), d.at("Outer/Beds")).unwrap();
+    d.list().await;
+    assert!(d.core.remove(&d.row("Outer").await.id).await.unwrap_err().contains("“Beds”, is inside"));
+    d.core.remove(&a).await.unwrap();
+    assert_eq!(d.trash(), tree([("Beds/", ""), ("Beds/a.md", "a")]));
+}
+
+#[tokio::test]
+async fn who_syncs_already_sees_the_workspace_after_the_update() {
+    let server = Server::start().await;
+    server.put("a.md", "a");
+    server.with(|c| { for (id, name) in [("old", "Old"), ("far", "Far")] { c.roles.insert(("maya".into(), id.into()), "owner".into()); c.names.insert(id.into(), name.into()); } });
+    let d = Desk::new(&server);
+    d.sign_in(&server, "maya").await;
+    for id in [WS, "old"] {
+        d.core.download(id).await.unwrap();
+    }
+    d.rest().await;
+    d.put("own.md", "own");
+    d.put("Old/kept.md", "kept");
+    server.writes();
+    // As version 0.4.2 wrote it: no list, no paths, and what was switched off is still named.
+    let d = d.restart(&server, |root| {
+        fs::remove_file(root.join("data/workspaces.json")).unwrap_or_default();
+        edit(root, "sync.json", |v| {
+            for folder in v["accounts"].as_object_mut().unwrap().values_mut().flat_map(|a| a["folders"].as_object_mut().unwrap().values_mut()) {
+                folder.as_object_mut().unwrap().remove("path");
+            }
+            v["accounts"].as_object_mut().unwrap().values_mut().for_each(|a| a["folders"]["old"]["on"] = json!(false));
+        });
+    }).await;
+    let before = d.library();
+    assert_eq!(d.shown().await, ["My workspace", "Far (away)", "Old (away)", "Team"]);
+    assert_eq!(d.hidden(), ["Team"]);
+    server.put("b.md", "b");
+    d.core.now().await;
+    d.until("the next change", |_| d.at("Team/b.md").exists()).await;
+    d.rest().await;
+    // Nothing moved, and nothing was sent.
+    fs::remove_file(d.at("Team/b.md")).unwrap();
+    assert_eq!((d.library(), server.writes()), (before, vec![]));
+    // What was switched off is an ordinary folder, which a new download leaves alone.
+    d.core.download("old").await.unwrap();
+    assert_eq!(d.row("Old").await.folder, Some(d.at("Old 2")));
+    d.rest().await;
+    assert_eq!((fs::read_to_string(d.at("Old/kept.md")).unwrap().as_str(), server.with(|c| c.tree("old")).len()), ("kept", 0));
+}
+
+#[tokio::test]
+async fn two_of_the_same_name_have_folders_of_their_own() {
+    let server = Server::start().await;
+    server.put("a.md", "from the team");
+    server.with(|c| { c.roles.insert(("maya".into(), "other".into()), "owner".into()); c.names.insert("other".into(), "Team".into()); });
+    let d = Desk::new(&server);
+    d.sign_in(&server, "maya").await;
+    d.core.create(Some("Team")).await.unwrap();
+    d.put("Team/mine.md", "mine");
+    let (one, two) = (d.core.download(WS).await.unwrap(), d.core.download("other").await.unwrap());
+    assert_eq!(d.core.download(WS).await.unwrap(), one, "asking again changes nothing");
+    d.rest().await;
+    let folder = |id: &str, all: &[Space]| files::file_name(all.iter().find(|s| s.id == id).unwrap().folder.as_ref().unwrap());
+    let all = d.list().await;
+    assert_eq!((folder(&one, &all).as_str(), folder(&two, &all).as_str(), d.hidden().len()), ("Team 2", "Team 3", 3));
+    assert_eq!(d.library(), tree([("Team/", ""), ("Team/mine.md", "mine"), ("Team 2/", ""), ("Team 2/a.md", "from the team"), ("Team 3/", "")]));
+    assert_eq!(server.tree(), tree([("a.md", "from the team")]));
+}
+
+#[tokio::test]
+async fn a_local_workspace_becomes_one_of_the_cloud() {
+    let server = Server::start().await;
+    let d = Desk::new(&server);
+    let id = d.core.create(Some("Sketch/book")).await.unwrap();
+    d.put("Sketch-book/a.md", "a");
+    d.put("Sketch-book/docs/b.md", "b");
+    d.put("Sketch-book/.hidden", "h");
+    fs::File::create(d.at("Sketch-book/film.mov")).unwrap().set_len(client::MAX_FILE + 1).unwrap();
+    fs::File::create(d.at("Sketch-book/huge.md")).unwrap().set_len(client::MAX_DOCUMENT + 1).unwrap();
+    assert_eq!(d.core.measure(&id), Ok(engine::Measure { files: 2, bytes: 2, large: 1, documents: 1 }));
+    assert_eq!(d.core.make_cloud(&id).await, Err("Sign in first.".into()));
+    d.sign_in(&server, "maya").await;
+    // Refused, or without a connection: nothing changes here.
+    server.fault("organization/create", None);
+    server.fault("organization/list", None);
+    assert!(d.core.make_cloud(&id).await.unwrap_err().contains("can’t be reached. Nothing was changed"));
+    assert_eq!(d.shown().await, ["My workspace", "Sketch/book (local)", "Team (away)"]);
+    // It had been made all the same, and the next try takes that one.
+    let made = d.core.make_cloud(&id).await.unwrap();
+    assert_eq!((made.id.as_str(), made.moved.len()), (id.as_str(), 0));
+    for name in ["film.mov", "huge.md"] {
+        fs::remove_file(d.at("Sketch-book").join(name)).unwrap();
+    }
+    for _ in 0..500 {
+        if server.with(|c| c.tree("made1").len()) == 3 { break }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    d.rest().await;
+    assert_eq!(server.with(|c| (c.slugs.len(), c.names["made1"].clone(), c.tree("made1"))), (1, "Sketch-book".into(), tree([("a.md", "a"), ("docs/", ""), ("docs/b.md", "b")])));
+    assert_eq!(d.shown().await, ["My workspace", "Sketch-book", "Team (away)"]);
+    let row = d.row("Sketch-book").await;
+    assert_eq!((row.id, row.folder, row.role.as_deref(), row.state, row.moving), (id, Some(d.at("Sketch-book")), Some("owner"), None, None));
+    assert!(server.tree().is_empty() && server.writes().iter().all(|w| w.starts_with("POST") && w.contains("/made1/")));
+}
+
+#[tokio::test]
+async fn my_workspace_becomes_one_of_the_cloud_and_stays_empty() {
+    let server = Server::start().await;
+    server.put("team.md", "team");
+    let d = Desk::new(&server);
+    d.sign_in(&server, "maya").await;
+    d.core.download(WS).await.unwrap();
+    let other = d.core.create(Some("Garden")).await.unwrap();
+    d.core.create(Some("Nested")).await.unwrap();
+    for (path, text) in [("a.md", "a"), ("docs/b.md", "b"), (".settings", "s"), ("Garden/g.md", "g"), ("Nested/n.md", "n")] {
+        d.put(path, text);
+    }
+    d.rest().await;
+    // A copy of a workspace is an ordinary folder, and one that was put into a folder stays a workspace.
+    fs::create_dir(d.at("Garden copy")).unwrap();
+    for name in [".openpleat-sync", "g.md"] {
+        fs::copy(d.at("Garden").join(name), d.at("Garden copy").join(name)).unwrap();
+    }
+    fs::rename(d.at("Nested"), d.at("docs/Nested")).unwrap();
+    assert_eq!(d.row("Nested").await.folder, Some(d.at("docs/Nested")));
+    assert_eq!(d.core.measure("mine").unwrap().files, 3);
+    server.writes();
+
+    let made = d.core.make_cloud("mine").await.unwrap();
+    let mut moved: Vec<_> = made.moved.iter().map(|m| (m.from.clone(), m.to.clone())).collect();
+    moved.sort();
+    let to = d.at("My workspace");
+    assert_eq!(moved, [".settings", "Garden copy", "a.md", "docs"].map(|n| (d.at(n), to.join(n))));
+    assert!(moved.iter().all(|(a, b)| d.moved.lock().unwrap().contains(&(a.clone(), Some(b.clone())))));
+    for _ in 0..500 {
+        if server.with(|c| c.tree("made1").len()) == 5 { break }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(server.with(|c| c.tree("made1")), tree([("Garden copy/", ""), ("Garden copy/g.md", "g"), ("a.md", "a"), ("docs/", ""), ("docs/b.md", "b")]));
+    assert_eq!(server.tree(), tree([("team.md", "team")]));
+    let all = d.list().await;
+    let by = |id: &str| all.iter().find(|s| s.id == id).unwrap();
+    assert_eq!((by("mine").kind, by(&made.id).kind, by(&made.id).folder.clone(), by(&other).folder.clone()), ("local", "cloud", Some(to.clone()), Some(d.at("Garden"))));
+    assert_eq!(all.iter().find(|s| s.name == "Nested").unwrap().folder, Some(to.join("docs/Nested")));
+    assert_eq!(d.hidden(), ["Garden", "My workspace", "Team"]);
+    let mut top: Vec<_> = fs::read_dir(d.at("")).unwrap().map(|e| files::file_name(&e.unwrap().path())).collect();
+    top.sort();
+    assert_eq!(top, d.hidden(), "nothing of its own is left");
+}
+
+#[tokio::test]
+async fn all_files_move_or_none() {
+    let server = Server::start().await;
+    let d = Desk::new(&server);
+    d.sign_in(&server, "maya").await;
+    for i in 0..5 {
+        d.put(&format!("{i}.md"), &i.to_string());
+    }
+    let before = d.library();
+    // One of them can't move. A disk that can't take the folder at all is the same case.
+    #[cfg(target_os = "macos")]
+    {
+        let locked = |on: &str| assert!(std::process::Command::new("chflags").arg(on).arg(d.at("3.md")).status().unwrap().success());
+        locked("uchg");
+        assert!(d.core.make_cloud("mine").await.unwrap_err().starts_with("Your files could not be moved, so they stay where they are."));
+        locked("nouchg");
+        assert_eq!((d.library(), d.shown().await), (before.clone(), vec!["My workspace".into(), "Team (away)".into()]));
+        assert_eq!(server.with(|c| c.tree("made1").len()), 0);
+    }
+    d.core.make_cloud("mine").await.unwrap();
+    assert_eq!(server.with(|c| c.slugs.len()), 1, "the one that was made is used");
+    assert_eq!(d.library().len(), before.len() + 1);
+    // No name for it, or too many: said, and nothing moves.
+    server.with(|c| for i in 0..5 { c.roles.insert(("maya".into(), format!("more{i}")), "owner".into()); });
+    d.put("later.md", "later");
+    assert_eq!(d.core.make_cloud("mine").await, Err("You have as many workspaces as an account can have.".into()));
+    assert!(d.at("later.md").exists());
+}
+
+/// Every moment at which the app can end while “My workspace” becomes one of the cloud.
+#[tokio::test]
+async fn an_interrupted_move_ends_with_one_workspace_and_every_file() {
+    for moment in ["asked", "made", "noted", "folder", "some", "all", "registered"] {
+        let server = Server::start().await;
+        let d = Desk::new(&server);
+        d.sign_in(&server, "maya").await;
+        for name in ["a.md", "b.md", "docs/c.md"] {
+            d.put(name, name);
+        }
+        d.core.create(Some("Garden")).await.unwrap();
+        d.put("Garden/g.md", "g");
+        d.rest_or_idle().await;
+        let account = format!("{} maya", server.url().origin().ascii_serialization());
+        let (slug, mark) = ("the-slug", "0123456789abcdef0123456789abcdef");
+        if moment != "asked" {
+            server.with(|c| {
+                c.slugs.push(("made1".into(), slug.into()));
+                c.names.insert("made1".into(), "My workspace".into());
+                c.roles.insert(("maya".into(), "made1".into()), "owner".into());
+            });
+        }
+        let d = d.restart(&server, |root| {
+            let library = root.join("library");
+            edit(root, "workspaces.json", |v| {
+                v["asked"] = json!({ "mine": { "account": account, "name": "My workspace", "slug": slug } });
+                if !["asked", "made"].contains(&moment) {
+                    v["moving"] = json!({ "mark": mark, "account": account, "id": "made1", "name": "My workspace", "names": serde_json::to_value(["a.md", "b.md", "docs"].map(std::ffi::OsString::from)).unwrap() });
+                }
+            });
+            if ["folder", "some", "all", "registered"].contains(&moment) {
+                crate::spaces::make(&library, "My workspace", mark).unwrap();
+            }
+            let moved: &[&str] = match moment { "some" => &["a.md"], "all" | "registered" => &["a.md", "b.md", "docs"], _ => &[] };
+            for name in moved {
+                fs::rename(library.join(name), library.join("My workspace").join(name)).unwrap();
+            }
+            if moment == "registered" {
+                edit(root, "sync.json", |v| {
+                    let of = &mut v["accounts"][account.as_str()];
+                    of["folders"]["made1"] = json!({ "mark": mark, "on": true, "path": "My workspace" });
+                    of["workspaces"].as_array_mut().unwrap().push(json!({ "id": "made1", "name": "My workspace", "role": "owner" }));
+                });
+            }
+            // Made by the person before the app started again, so it stays.
+            if moment == "some" {
+                fs::write(library.join("a.md"), "another a").unwrap();
+            }
+            fs::write(library.join("new.md"), "new").unwrap();
+        }).await;
+        if ["asked", "made"].contains(&moment) {
+            // Nothing had changed here. The next try does not make a second one.
+            assert!(d.at("a.md").exists() && d.list().await.iter().all(|s| s.away || s.kind == "local"), "{moment}");
+            d.until("the connection", |s| s.state == "idle").await;
+            fs::remove_file(d.at("new.md")).unwrap();
+            d.core.make_cloud("mine").await.unwrap();
+            fs::write(d.at("new.md"), "new").unwrap();
+        }
+        for _ in 0..500 {
+            if server.with(|c| c.tree("made1").len()) == 4 { break }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(server.with(|c| (c.slugs.len(), c.tree("made1"))), (1, tree([("a.md", "a.md"), ("b.md", "b.md"), ("docs/", ""), ("docs/c.md", "docs/c.md")])), "{moment}");
+        let mut library = tree([("new.md", "new"), ("Garden/", ""), ("Garden/g.md", "g"), ("My workspace/", ""), ("My workspace/a.md", "a.md"), ("My workspace/b.md", "b.md"), ("My workspace/docs/", ""), ("My workspace/docs/c.md", "docs/c.md")]);
+        if moment == "some" {
+            library.insert("a.md".into(), "another a".into());
+        }
+        assert_eq!(d.library(), library, "{moment}");
+        assert_eq!(d.shown().await, ["My workspace", "Garden (local)", "My workspace", "Team (away)"], "{moment}");
+        let stored: Value = serde_json::from_slice(&fs::read(d.dir.path().join("data/workspaces.json")).unwrap()).unwrap();
+        assert_eq!((&stored["moving"], &stored["asked"]), (&json!(null), &json!({})), "{moment}");
+        assert!(d.trash().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_folder_in_both_lists_ends_in_one() {
+    let server = Server::start().await;
+    server.put("a.md", "a");
+    let d = Desk::new(&server);
+    d.sign_in(&server, "maya").await;
+    let mark = d.core.download(WS).await.unwrap();
+    d.rest().await;
+    let local = json!([{ "mark": mark, "name": "Team", "path": "Team" }]);
+    // It was becoming one of the cloud.
+    let d = d.restart(&server, |root| edit(root, "workspaces.json", |v| {
+        v["local"] = local.clone();
+        v["asked"] = json!({ mark.as_str(): { "account": "x", "name": "Team", "slug": "s" } });
+    })).await;
+    assert_eq!(d.shown().await, ["My workspace", "Team"]);
+    // It was to be kept only here.
+    server.writes();
+    let d = d.restart(&server, |root| edit(root, "workspaces.json", |v| v["local"] = local.clone())).await;
+    assert_eq!(d.shown().await, ["My workspace", "Team (local)", "Team (away)"]);
+    fs::remove_file(d.at("Team/a.md")).unwrap();
+    d.one_run(&server).await;
+    assert_eq!((server.tree().len(), server.writes()), (1, vec![]));
+}
+
+#[tokio::test]
+async fn kept_only_here_it_is_never_written_or_sent_again() {
+    let server = Server::start().await;
+    for i in 0..12 {
+        server.put(&format!("{i}.md"), &i.to_string());
+    }
+    let d = Desk::new(&server);
+    d.sign_in(&server, "maya").await;
+    let mark = d.core.download(WS).await.unwrap();
+    d.rest().await;
+    server.writes();
+    assert_eq!(d.core.unsent(&mark).await, Ok(0));
+    server.with(|c| c.offline = true);
+    d.put("Team/0.md", "changed here");
+    fs::remove_file(d.at("Team/1.md")).unwrap();
+    assert_eq!(d.core.unsent(&mark).await, Ok(2));
+    d.core.keep_local(&mark).await.unwrap();
+    server.with(|c| c.offline = false);
+    assert_eq!(d.shown().await, ["My workspace", "Team (local)", "Team (away)"]);
+    assert_eq!(d.row("Team").await.id, mark);
+    let kept = list(&d.at("Team"));
+    server.put("0.md", "changed there");
+    d.one_run(&server).await;
+
+    // Downloading it again makes another folder, also when everything here was deleted by then.
+    let again = d.core.download(WS).await.unwrap();
+    assert!(again != mark);
+    d.until("the download", |_| d.at("Team 2/9.md").exists()).await;
+    d.rest().await;
+    assert_eq!((list(&d.at("Team")), list(&d.at("Team 2"))), (kept, server.tree()));
+    assert_eq!((server.tree()["0.md"].as_str(), server.writes()), ("changed there", vec![]));
+    for i in 2..12 {
+        fs::remove_file(d.at(&format!("Team/{i}.md"))).unwrap();
+    }
+    // The switch the AI apps have does the same.
+    d.core.set_workspace(WS, false).await.unwrap();
+    assert_eq!(d.shown().await, ["My workspace", "Team (local)", "Team (local)", "Team (away)"]);
+    let status = d.core.set_workspace(WS, true).await.unwrap();
+    assert!(status.workspaces[0].synced && status.workspaces[0].folder.as_ref().unwrap().ends_with("Team 3"));
+    d.rest().await;
+
+    // Made one of the cloud again, it is a new one. What the old one knew must not count.
+    server.writes();
+    d.core.make_cloud(&mark).await.unwrap();
+    for _ in 0..500 {
+        if server.with(|c| c.tree("made1").len()) == 1 { break }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    d.rest().await;
+    assert_eq!((server.with(|c| c.tree("made1")), list(&d.at("Team"))), (tree([("0.md", "changed here")]), tree([("0.md", "changed here")])));
+    assert!(server.tree().len() == 12 && d.trash().is_empty() && server.writes().iter().all(|w| w.starts_with("POST")));
+}
+
+#[tokio::test]
+async fn removing_from_this_computer_deletes_nothing_in_the_cloud() {
+    let server = Server::start().await;
+    for i in 0..3 {
+        server.put(&format!("{i}.md"), &i.to_string());
+    }
+    let d = Desk::new(&server);
+    d.sign_in(&server, "maya").await;
+    let mark = d.core.download(WS).await.unwrap();
+    d.rest().await;
+    server.writes();
+    // Without a connection nobody can tell, whatever was last known.
+    server.with(|c| c.offline = true);
+    assert!(d.core.remove(&mark).await.unwrap_err().contains("can’t be reached, so nobody can tell"));
+    assert!(d.at("Team/0.md").exists());
+    server.with(|c| c.offline = false);
+    // Something the cloud does not take stays, and so does the workspace.
+    d.put("Team/bad.md", "refused");
+    server.with(|c| for _ in 0..20 { c.faults.push(("POST /api/v1/w/team/files".into(), Some("too-many"))) });
+    let why = d.core.remove(&mark).await.unwrap_err();
+    assert!(why.starts_with("Some changes have not been sent yet, so “Team” stays. “bad.md” could not be sent."), "{why}");
+    assert!(d.at("Team/bad.md").exists() && d.trash().is_empty());
+    assert_eq!(d.row("Team").await.kind, "cloud");
+    server.with(|c| c.faults.clear());
+
+    // What was not sent yet is sent first, and then the folder goes.
+    fs::remove_file(d.at("Team/bad.md")).unwrap();
+    d.put("Team/last.md", "last words");
+    server.writes();
+    d.core.remove(&mark).await.unwrap();
+    assert_eq!(server.tree()["last.md"], "last words");
+    assert_eq!((d.library().len(), d.trash().len()), (0, 5));
+    d.one_run(&server).await;
+    let writes = server.writes();
+    assert!(server.tree().len() == 4 && writes.iter().all(|w| w.starts_with("POST")), "{writes:?}");
+    assert_eq!(d.shown().await, ["My workspace", "Team (away)"]);
+    assert!(fs::read_dir(d.dir.path().join("data/sync")).unwrap().next().is_none(), "nothing is known about it any more");
+    d.core.download(WS).await.unwrap();
+    d.until("the download", |_| list(&d.at("Team")) == server.tree()).await;
+}
+
+#[tokio::test]
+async fn a_folder_that_lost_its_files_can_still_be_removed_and_downloaded_again() {
+    let server = Server::start().await;
+    for i in 0..20 {
+        server.put(&format!("{i}.md"), &i.to_string());
+    }
+    let d = Desk::new(&server);
+    d.sign_in(&server, "maya").await;
+    let mark = d.core.download(WS).await.unwrap();
+    d.rest().await;
+    for i in 0..20 {
+        fs::remove_file(d.at(&format!("Team/{i}.md"))).unwrap();
+    }
+    let status = d.until("the warning", |s| s.state == "error").await;
+    assert!(status.error.unwrap().contains("20 of 20 files are gone"));
+    assert_eq!(d.row("Team").await.state, Some("error"));
+    server.writes();
+    d.core.remove(&mark).await.unwrap();
+    let mark = d.core.download(WS).await.unwrap();
+    d.until("the download", |s| s.state == "idle" && list(&d.at("Team")).len() == 20).await;
+    // The whole folder is gone: only forgotten, never made again empty.
+    fs::remove_dir_all(d.at("Team")).unwrap();
+    d.until("the missing folder", |s| s.state == "error").await;
+    let row = d.row("Team").await;
+    assert!(row.gone && row.state == Some("error") && !d.at("Team").exists());
+    assert!(d.core.keep_local(&mark).await.is_err());
+    d.core.remove(&mark).await.unwrap();
+    assert_eq!((d.shown().await, server.tree().len(), server.writes()), (vec!["My workspace".into(), "Team (away)".into()], 20, vec![]));
+}
+
+#[tokio::test]
+async fn a_folder_the_trash_does_not_take_goes_on_syncing() {
+    let server = Server::start().await;
+    server.put("a.md", "a");
+    let d = Desk::new(&server);
+    d.sign_in(&server, "maya").await;
+    let mark = d.core.download(WS).await.unwrap();
+    d.rest().await;
+    fs::remove_dir(d.dir.path().join("trash")).unwrap();
+    assert!(d.core.remove(&mark).await.is_err());
+    assert_eq!((d.shown().await, d.row("Team").await.id), (vec!["My workspace".into(), "Team".into()], mark));
+    server.put("b.md", "b");
+    d.core.now().await;
+    d.until("the next change", |_| d.at("Team/b.md").exists()).await;
+    d.restart_without_trash(&server).await;
+}
+
+#[tokio::test]
+async fn signed_out_the_folders_stay_on_the_list() {
+    let server = Server::start().await;
+    server.put("a.md", "a");
+    let d = Desk::new(&server);
+    d.sign_in(&server, "maya").await;
+    let mark = d.core.download(WS).await.unwrap();
+    d.rest().await;
+    d.core.sign_out().await;
+    assert_eq!((d.shown().await, d.hidden()), (vec!["My workspace".into(), "Team (out)".into()], vec!["Team".into()]));
+    assert_eq!(d.row("Team").await.folder, Some(d.at("Team")));
+    let local = d.core.create(Some("Garden")).await.unwrap();
+    d.put("Team/a.md", "changed");
+    assert_eq!(d.core.unsent(&mark).await, Ok(1));
+    assert!(d.core.remove(&mark).await.unwrap_err().starts_with("Sign in to its account first."));
+    for refused in [d.core.rename(&mark, "x").await.is_err(), d.core.create_cloud("x").await.is_err(), d.core.make_cloud(&local).await.is_err()] {
+        assert!(refused);
+    }
+    // Somebody else, who is in the same workspace, gets a folder of their own.
+    d.sign_in(&server, "ben").await;
+    assert_eq!(d.shown().await, ["My workspace", "Garden (local)", "Team (out)", "Team (away)"]);
+    d.core.download(WS).await.unwrap();
+    d.rest().await;
+    assert_eq!((d.library()["Team/a.md"].as_str(), d.library()["Team 2/a.md"].as_str()), ("changed", "a"));
+    // Kept only here without its account, it is not synced when that comes back.
+    d.core.keep_local(&mark).await.unwrap();
+    d.core.sign_out().await;
+    d.sign_in(&server, "maya").await;
+    assert_eq!(d.shown().await, ["My workspace", "Garden (local)", "Team (local)", "Team (out)", "Team (away)"]);
+    d.one_run(&server).await;
+    assert_eq!(server.tree()["a.md"], "a");
+}
+
+#[tokio::test]
+async fn makes_and_renames_workspaces_of_the_cloud() {
+    let server = Server::start().await;
+    let d = Desk::new(&server);
+    d.sign_in(&server, "maya").await;
+    server.fault("organization/create", None);
+    // The answer got lost, and the workspace is found instead of made twice.
+    let id = d.core.create_cloud(" Garden ").await.unwrap();
+    assert_eq!((server.with(|c| c.slugs.len()), d.shown().await), (1, vec!["My workspace".into(), "Garden".into(), "Team (away)".into()]));
+    d.put("Garden/a.md", "a");
+    d.until("the upload", |_| server.with(|c| c.tree("made1").len()) == 1).await;
+    d.core.rename(&id, "Allotment").await.unwrap();
+    assert_eq!((server.with(|c| c.names["made1"].clone()), d.row("Allotment").await.folder), ("Allotment".into(), Some(d.at("Garden"))));
+    d.core.rename(WS, "Crew").await.unwrap();
+    assert_eq!(server.with(|c| c.names[WS].clone()), "Crew");
+    assert!(d.core.rename(&id, "a/b\\c").await.is_ok(), "the server decides, and this one takes it");
+    server.with(|c| c.roles.insert(("maya".into(), WS.into()), "member".into()));
+    d.asking("the new role", |s| s.workspaces.iter().any(|w| w.workspace.role == "member")).await;
+    assert!(d.core.rename(WS, "Mine now").await.unwrap_err().contains("Only an owner"));
+    // Making another one of the same name is meant, and is another one.
+    d.core.create_cloud("Garden").await.unwrap();
+    assert_eq!(server.with(|c| c.slugs.len()), 2);
+    assert!(d.core.create_cloud("no/slash").await.is_ok());
+    assert_eq!(server.with(|c| c.names["made3"].clone()), "no-slash");
+    let id = d.row("no-slash").await.cloud.unwrap();
+    d.core.browse(&id).unwrap();
+    assert_eq!(d.opened.lock().unwrap().last(), Some(&format!("{}w/made3", server.url())));
+}
+
+#[tokio::test]
+async fn asking_during_a_run_is_not_forgotten() {
+    let server = Server::start().await;
+    let d = Desk::new(&server);
+    d.sign_in(&server, "maya").await;
+    d.rest_or_idle().await;
+    server.with(|c| c.roles.insert(("maya".into(), WS.into()), "viewer".into()));
+    // As a run has it while it is at work.
+    let run = d.core.store.clone().lock_owned().await;
+    d.core.now().await;
+    drop(run);
+    d.until("the new role", |s| s.workspaces.iter().any(|w| w.workspace.role == "viewer")).await;
+}
+
+#[tokio::test]
+async fn tells_how_far_the_first_download_and_upload_are() {
+    let server = Server::start().await;
+    for i in 0..6 {
+        server.put(&format!("{i}.md"), &i.to_string());
+    }
+    server.mkdir("docs");
+    let d = Desk::new(&server);
+    d.sign_in(&server, "maya").await;
+    d.core.download(WS).await.unwrap();
+    d.rest().await;
+    let seen = |what: &str| -> Vec<(usize, usize)> {
+        let mut all: Vec<_> = d.lists.lock().unwrap().iter().flatten().filter_map(|s| s.moving.clone()).filter(|m| m.what == what).map(|m| (m.done, m.of)).collect();
+        all.dedup();
+        all
+    };
+    assert_eq!(seen("down"), (0..=6).map(|i| (i, 6)).collect::<Vec<_>>());
+    let id = d.core.create(Some("Garden")).await.unwrap();
+    for i in 0..4 {
+        d.put(&format!("Garden/{i}.md"), &format!("g{i}"));
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    d.core.make_cloud(&id).await.unwrap();
+    d.until("the upload", |_| server.with(|c| c.tree("made1").len()) == 4).await;
+    d.rest().await;
+    let up = seen("up");
+    assert!(up.first() == Some(&(0, 4)) && up.last() == Some(&(4, 4)) && up.is_sorted(), "{up:?}");
+    let row = d.row("Garden").await;
+    assert_eq!((row.moving, row.state), (None, None));
+    // It goes on after a restart in the middle, from where it was.
+    let d = d.restart(&server, |root| for f in fs::read_dir(root.join("data/sync")).unwrap() {
+        edit(root, &format!("sync/{}", files::file_name(&f.unwrap().path())), |v| v["first"] = json!({ "what": "down", "done": 2, "of": 6 }));
+    }).await;
+    assert_eq!(d.row("Team").await.moving.map(|m| (m.done, m.of)), Some((2, 6)));
+}
+
+// ---- A folder of the person's own choice
+
+/// A disk of its own, which can be taken away and connected again.
+#[cfg(target_os = "macos")]
+struct Disk {
+    image: PathBuf,
+    at: PathBuf,
+}
+
+#[cfg(target_os = "macos")]
+impl Disk {
+    fn new(dir: &Path) -> Disk {
+        let disk = Disk { image: dir.join("disk.dmg"), at: dir.join("Disk") };
+        Disk::run(&["create", "-size", "12m", "-fs", "HFS+", "-volname", "Openpleat test", "-quiet", disk.image.to_str().unwrap()]);
+        disk.connect();
+        disk
+    }
+    fn run(args: &[&str]) {
+        assert!(std::process::Command::new("hdiutil").args(args).status().unwrap().success(), "{args:?}");
+    }
+    fn connect(&self) {
+        Disk::run(&["attach", "-quiet", "-nobrowse", "-mountpoint", self.at.to_str().unwrap(), self.image.to_str().unwrap()]);
+    }
+    fn take_away(&self) {
+        Disk::run(&["detach", "-quiet", "-force", self.at.to_str().unwrap()]);
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Disk {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("hdiutil").args(["detach", "-quiet", "-force"]).arg(&self.at).status();
+    }
+}
+
+impl Desk {
+    /// A folder beside the library, as a person has them.
+    fn dir(&self, path: &str) -> PathBuf {
+        let dir = files::resolve(self.dir.path()).join(path);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+    async fn garden(&self) -> String {
+        let id = self.core.create(Some("Garden")).await.unwrap();
+        self.put("Garden/a.md", "a");
+        self.put("Garden/docs/b.md", "b");
+        self.put("Garden/.settings", "s");
+        id
+    }
+    async fn place(&self, id: &str) -> (Option<PathBuf>, bool, bool) {
+        let s = self.list().await.into_iter().find(|s| s.id == id).unwrap();
+        (s.folder, s.outside, s.gone)
+    }
+    fn outside(&self) -> Vec<PathBuf> {
+        self.core.host.outside.lock().unwrap().iter().map(|(_, p)| p.clone()).collect()
+    }
+}
+fn garden() -> Tree {
+    tree([("a.md", "a"), ("docs/", ""), ("docs/b.md", "b"), (".settings", "s")])
+}
+/// Also hidden files, without the mark.
+fn all(dir: &Path) -> Tree {
+    let mut found = list(dir);
+    for name in fs::read_dir(dir).unwrap().map(|e| files::file_name(&e.unwrap().path())).filter(|n| n.starts_with('.') && n != crate::spaces::MARK) {
+        found.insert(name.clone(), fs::read_to_string(dir.join(&name)).unwrap_or_default());
+    }
+    found
+}
+
+#[tokio::test]
+async fn a_local_workspace_gets_a_folder_of_the_persons_choice() {
+    let server = Server::start().await;
+    let d = Desk::new(&server);
+    let id = d.garden().await;
+    let new = d.dir("Documents/Plans");
+    fs::write(new.join("mine.md"), "mine").unwrap();
+    assert_eq!(d.core.look_at(&id, Some(&d.at("Garden/../Garden"))).await, Ok(Look::Same));
+    assert_eq!(d.core.look_at(&id, Some(&new)).await, Ok(Look::New { from: Some(d.at("Garden")), files: true, full: true }));
+    assert_eq!(all(&new).len(), 1, "looking changes nothing");
+    // Something of that name is there: nothing moves, and the folder is as it was.
+    fs::write(new.join("a.md"), "other").unwrap();
+    assert!(d.core.change_place(&id, Some(&new), true).await.unwrap_err().contains("already has something named “a.md”"));
+    assert_eq!((all(&d.at("Garden")), all(&new), d.place(&id).await), (garden(), tree([("a.md", "other"), ("mine.md", "mine")]), (Some(d.at("Garden")), false, false)));
+    assert!(!new.join(crate::spaces::MARK).exists());
+    fs::remove_file(new.join("a.md")).unwrap();
+
+    assert!(d.core.change_place(&id, Some(&new), true).await.is_ok());
+    let mut both = garden();
+    both.insert("mine.md".into(), "mine".into());
+    assert_eq!((all(&new), d.at("Garden").exists()), (both.clone(), false));
+    assert_eq!((d.place(&id).await, d.outside(), d.hidden()), ((Some(new.clone()), true, false), vec![new.clone()], vec![]));
+    assert!(d.moved.lock().unwrap().contains(&(d.at("Garden"), Some(new.clone()))));
+    // The name in the list is one thing, and the folder of the person another.
+    d.core.rename(&id, "Allotment").await.unwrap();
+    assert_eq!(d.place(&id).await.0, Some(new.clone()));
+
+    // It is there without the library too, and after a restart.
+    let d = d.restart_here(&server).await;
+    fs::rename(d.at(""), d.dir.path().join("away")).unwrap();
+    assert_eq!(d.place(&id).await, (Some(new.clone()), true, false));
+    fs::rename(d.dir.path().join("away"), d.dir.path().join("library")).unwrap();
+
+    // From there to another one with what is in it. The files stay, in an ordinary folder.
+    let next = d.dir("Next");
+    fs::write(next.join("n.md"), "n").unwrap();
+    d.core.change_place(&id, Some(&next), false).await.unwrap();
+    assert_eq!((all(&new), all(&next), d.place(&id).await.0), (both, tree([("n.md", "n")]), Some(next.clone())));
+    assert!(!new.join(crate::spaces::MARK).exists());
+    // And back to the library, where the name is that of the workspace.
+    d.core.change_place(&id, None, true).await.unwrap();
+    assert_eq!((d.place(&id).await, all(&d.at("Allotment")), all(&next)), ((Some(d.at("Allotment")), false, false), tree([("n.md", "n")]), Tree::new()));
+    assert_eq!((d.outside(), d.hidden()), (vec![], vec!["Allotment".to_string()]));
+    assert_eq!(d.core.look_at(&id, None).await, Ok(Look::Same));
+}
+
+#[tokio::test]
+async fn a_folder_that_somebody_needs_is_refused() {
+    let server = Server::start().await;
+    let d = Desk::new(&server);
+    let (a, b) = (d.garden().await, d.core.create(Some("Letters")).await.unwrap());
+    let own = d.dir("Letters");
+    d.core.change_place(&b, Some(&own), true).await.unwrap();
+    let theirs = d.dir("Theirs");
+    crate::spaces::put_mark(&theirs, "of another computer").unwrap();
+    let inner = d.dir("library/plain/deep");
+    d.dir("home");
+    for (path, why) in [
+        (own.clone(), "already the folder of “Letters”"), (d.dir("Letters/inside"), "inside the folder of “Letters”"), (inner, "inside the folder of “My workspace”"), (d.at(""), "“My workspace”"),
+        (d.dir("home"), "home folder"), (d.dir("data/x"), "its own data"), (theirs, "already belongs to another workspace"), (d.dir("library/Garden/docs"), "inside the current one"), (d.dir("nope").join("nope"), "is not a folder"),
+    ] {
+        let why_not = d.core.change_place(&a, Some(&path), true).await.unwrap_err();
+        assert!(why_not.contains(why), "{path:?}: {why_not}");
+    }
+    assert_eq!((all(&d.at("Garden")), d.place(&a).await.0), (garden(), Some(d.at("Garden"))));
+    assert!(d.core.change_place("mine", Some(&d.dir("x")), true).await.is_err());
+    // Another workspace inside it would lose its place.
+    fs::rename(d.at("plain"), d.at("Garden/plain")).unwrap();
+    let c = d.core.create(Some("Inner")).await.unwrap();
+    fs::rename(d.at("Inner"), d.at("Garden/plain/Inner")).unwrap();
+    d.list().await;
+    assert!(d.core.change_place(&a, Some(&d.dir("y")), true).await.unwrap_err().contains("“Inner”, is inside"));
+    assert!(all(&d.dir("y")).is_empty() && !d.dir("y").join(crate::spaces::MARK).exists() && !d.place(&c).await.2);
+}
+
+#[tokio::test]
+async fn a_chosen_folder_that_is_gone_is_pointed_to_again() {
+    let server = Server::start().await;
+    let d = Desk::new(&server);
+    let id = d.garden().await;
+    let new = d.dir("Plans");
+    d.core.change_place(&id, Some(&new), true).await.unwrap();
+    // Renamed in Finder, with something else in its place.
+    let moved = d.dir("").join("Plans of 2027");
+    fs::rename(&new, &moved).unwrap();
+    d.dir("Plans");
+    fs::write(new.join("private.md"), "p").unwrap();
+    assert_eq!((d.place(&id).await, d.outside()), ((None, true, true), vec![]));
+    let row = d.list().await.into_iter().find(|s| s.id == id).unwrap();
+    assert_eq!(row.place, Some(new.clone()));
+    // Nothing is made for it, and it can't be moved or uploaded.
+    assert_eq!(all(&new), tree([("private.md", "p")]));
+    assert!(d.core.change_place(&id, None, true).await.is_err() && d.core.make_cloud(&id).await.is_err());
+    // The folder with its mark needs no question, and another one does.
+    let other = d.dir("Copy");
+    assert_eq!(d.core.look_at(&id, Some(&other)).await, Ok(Look::New { from: None, files: false, full: false }));
+    assert_eq!(d.core.look_at(&id, Some(&moved)).await, Ok(Look::Found));
+    d.core.change_place(&id, Some(&moved), false).await.unwrap();
+    assert_eq!((d.place(&id).await, all(&moved)), ((Some(moved.clone()), true, false), garden()));
+    assert_eq!(d.moved.lock().unwrap().last(), Some(&(new.clone(), Some(moved.clone()))));
+
+    // Also when somebody put it into the library, or took one out of there.
+    fs::rename(&moved, d.at("Back")).unwrap();
+    assert!(d.place(&id).await.2);
+    d.core.change_place(&id, Some(&d.at("Back")), false).await.unwrap();
+    assert_eq!((d.place(&id).await, d.hidden()), ((Some(d.at("Back")), false, false), vec!["Back".to_string()]));
+    let out = d.dir("").join("Out");
+    fs::rename(d.at("Back"), &out).unwrap();
+    assert!(d.place(&id).await.2);
+    d.core.change_place(&id, Some(&out), false).await.unwrap();
+    assert_eq!(d.place(&id).await, (Some(out.clone()), true, false));
+    // Gone for good, it goes on with a folder without the mark, after the question.
+    fs::remove_dir_all(&out).unwrap();
+    d.core.change_place(&id, Some(&other), false).await.unwrap();
+    assert_eq!(d.place(&id).await, (Some(other.clone()), true, false));
+
+    d.core.remove(&id).await.unwrap();
+    assert!(!other.exists() && d.dir.path().join("trash/Copy").exists() && d.shown().await == ["My workspace"]);
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_folder_on_another_disk_comes_and_goes_with_it() {
+    let server = Server::start().await;
+    let d = Desk::new(&server);
+    let disk = Disk::new(d.dir.path());
+    let id = d.garden().await;
+    let new = files::resolve(&disk.at).join("Garden");
+    fs::create_dir(&new).unwrap();
+    assert!(d.core.change_place(&id, Some(&disk.at), true).await.unwrap_err().contains("a whole disk"));
+    // It does not fit: everything is where it was, and nothing is left there.
+    fs::File::create(d.at("Garden/z film.mov")).unwrap().write_all(&vec![7; 20 << 20]).unwrap();
+    let why = d.core.change_place(&id, Some(&new), true).await.unwrap_err();
+    assert!(why.contains("they stay where they are. The disk is full"), "{why}");
+    fs::remove_file(d.at("Garden/z film.mov")).unwrap();
+    assert_eq!((all(&d.at("Garden")), fs::read_dir(&new).unwrap().count(), d.place(&id).await.0), (garden(), 0, Some(d.at("Garden"))));
+
+    d.core.change_place(&id, Some(&new), true).await.unwrap();
+    assert_eq!((all(&new), d.at("Garden").exists(), d.place(&id).await), (garden(), false, (Some(new.clone()), true, false)));
+    disk.take_away();
+    assert_eq!(d.place(&id).await, (None, true, true));
+    assert!(!new.exists(), "no empty folder in its place");
+    disk.connect();
+    assert_eq!((d.place(&id).await, d.outside()), ((Some(new.clone()), true, false), vec![new.clone()]));
+    // And home again, over the border of the disks.
+    d.core.change_place(&id, None, true).await.unwrap();
+    assert_eq!((all(&d.at("Garden")), all(&new)), (garden(), Tree::new()));
+}
+
+/// Every moment at which the app can end while files move to another folder.
+#[tokio::test]
+async fn an_interrupted_change_of_the_folder_loses_nothing() {
+    for moment in ["noted", "some", "all", "copying", "done"] {
+        let server = Server::start().await;
+        let d = Desk::new(&server);
+        let id = d.garden().await;
+        let (from, to) = (d.at("Garden"), d.dir("Plans"));
+        fs::write(to.join("mine.md"), "mine").unwrap();
+        if moment == "done" {
+            // Everything had arrived and was noted. Originals on another disk may be left.
+            d.core.change_place(&id, Some(&to), true).await.unwrap();
+            d.put("Garden/a.md", "a");
+        }
+        let d = d.restart_at(&server, || {
+            if moment == "done" { return }
+            crate::spaces::put_mark(&to, &id).unwrap();
+            let moved: &[&str] = match moment { "some" => &["a.md"], "all" => &["a.md", "docs", ".settings"], _ => &[] };
+            moved.iter().for_each(|n| fs::rename(from.join(n), to.join(n)).unwrap());
+            if moment == "copying" {
+                fs::create_dir(to.join(library::HALF)).unwrap();
+                fs::write(to.join(library::HALF).join("a.md"), "half").unwrap();
+            }
+        }, |book| if moment != "done" { book["shift"] = json!({ "mark": id, "from": from, "to": to, "names": serde_json::to_value(["a.md", "docs", ".settings"].map(std::ffi::OsString::from)).unwrap(), "made": false }) }).await;
+        let place = d.place(&id).await;
+        if moment == "done" {
+            assert_eq!((place.0, all(&to).len()), (Some(to), 5));
+            continue;
+        }
+        assert_eq!((place, all(&from), all(&to)), ((Some(from.clone()), false, false), garden(), tree([("mine.md", "mine")])), "{moment}");
+        assert!(!to.join(crate::spaces::MARK).exists() && !to.join(library::HALF).exists());
+        // And it can be done again.
+        d.core.change_place(&id, Some(&to), true).await.unwrap();
+        assert_eq!(all(&to).len(), 5, "{moment}");
+    }
+}
+
+#[tokio::test]
+async fn one_outside_the_library_moves_there_to_become_one_of_the_cloud() {
+    let server = Server::start().await;
+    let d = Desk::new(&server);
+    d.sign_in(&server, "maya").await;
+    let id = d.garden().await;
+    let new = d.dir("Plans");
+    d.core.change_place(&id, Some(&new), true).await.unwrap();
+    d.put("Garden/in the way.md", "x");
+    // The cloud can't be reached: nothing has changed here.
+    server.fault("organization/create", None);
+    server.fault("organization/list", None);
+    assert!(d.core.make_cloud(&id).await.is_err());
+    assert_eq!((d.place(&id).await, all(&new)), ((Some(new.clone()), true, false), garden()));
+
+    d.core.make_cloud(&id).await.unwrap();
+    let row = d.row("Garden").await;
+    assert_eq!((row.kind, row.folder, row.outside, all(&new)), ("cloud", Some(d.at("Garden 2")), false, Tree::new()));
+    assert!(d.moved.lock().unwrap().contains(&(new.clone(), Some(d.at("Garden 2")))));
+    for _ in 0..500 {
+        if server.with(|c| c.tree("made1").len()) == 3 { break }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(server.with(|c| (c.slugs.len(), c.tree("made1"))), (1, tree([("a.md", "a"), ("docs/", ""), ("docs/b.md", "b")])));
+    // Those of the cloud keep their place. Kept only here, it can have another one again.
+    assert!(d.core.change_place(&id, Some(&new), true).await.is_err());
+    d.rest().await;
+    d.core.keep_local(&id).await.unwrap();
+    d.core.change_place(&id, Some(&new), true).await.unwrap();
+    assert_eq!(all(&new), garden());
+    server.writes();
+    d.one_run(&server).await;
+    assert_eq!((server.writes(), server.with(|c| c.tree("made1").len())), (vec![], 3));
 }

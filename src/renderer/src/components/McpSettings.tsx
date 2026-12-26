@@ -1,5 +1,5 @@
 import { Check, ChevronLeft, Copy, FolderOpen, Laptop, Plus, RotateCcw, ShieldCheck, X } from 'lucide-react'
-import { useEffect, useRef, useState, type ComponentProps } from 'react'
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { APP_NAME, type McpStatus } from '../../../shared/api'
 import { shield } from './McpApproval'
 
@@ -10,7 +10,7 @@ function Switch({ on, onChange, ...more }: { on: boolean; onChange: (on: boolean
 }
 
 /** Text to paste somewhere else. `text` is what gets copied, `shown` the same laid out to be read. */
-function Block({ text, shown = text }: { text: string; shown?: string }) {
+export function Block({ text, shown = text }: { text: string; shown?: string }) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
   useEffect(() => {
     if (state === 'idle') return
@@ -32,13 +32,13 @@ function Block({ text, shown = text }: { text: string; shown?: string }) {
 const APPS = ['Claude Code', 'Cursor', 'Another app'] as const
 
 /** How to connect one app: which one, then what to do there. */
-function Setup({ url }: { url: string }) {
+export function Setup({ url, apps = APPS, end = <>Choose <strong>Allow</strong> when {APP_NAME} comes forward.</> }: { url: string; apps?: readonly (typeof APPS)[number][]; /** The last step. */ end?: ReactNode }) {
   const [app, setApp] = useState<(typeof APPS)[number]>('Claude Code')
   const name = APP_NAME.toLowerCase(), command = 'claude mcp add --scope user --transport http'
   return (
     <>
       <div className="segmented" role="group" aria-label="App">
-        {APPS.map((a) => <button key={a} type="button" aria-pressed={a === app} onClick={() => setApp(a)}>{a}</button>)}
+        {apps.map((a) => <button key={a} type="button" aria-pressed={a === app} onClick={() => setApp(a)}>{a}</button>)}
       </div>
       <ol className="setup" key={app}>
         {app === 'Claude Code' && <><li>Run this in a terminal.<Block text={`${command} ${name} ${url}`} shown={`${command.replace(' --transport', ' \\\n  --transport')} \\\n  ${name} ${url}`} /></li>
@@ -49,7 +49,7 @@ function Setup({ url }: { url: string }) {
           <li>Copy the address.<Block text={url} /></li>
           <li>Add an MCP server in the app and paste it. Some apps call it a “custom connector”.</li>
         </>}
-        <li>Choose <strong>Allow</strong> when {APP_NAME} comes forward.</li>
+        <li>{end}</li>
       </ol>
     </>
   )

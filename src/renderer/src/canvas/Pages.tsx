@@ -1,5 +1,6 @@
 import { CopyPlus, PenLine, Plus, Search, Trash2 } from 'lucide-react'
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { SectionEdge } from '../components/SectionEdge'
 import { toast } from '../lib/docs'
 import { foldSection, usePanels } from '../lib/panels'
 import type { Board, BoardState } from './board'
@@ -14,10 +15,11 @@ const ROW = 28, TOP = 1
 
 /** Two sections: the pages of the board, and below them the layers of the page on screen. A board always has a page. */
 export function Pages({ board, state, onMenu }: { board: Board; state: BoardState; onMenu: (spot: MenuSpot) => void }) {
-  const folded = usePanels((s) => s.folded.layers)
+  const folded = usePanels((s) => s.folded)
   return (
-    <div className="pages" data-layers-folded={folded || undefined}>
+    <div className="pages sections" data-above-folded={folded.pages || undefined} data-below-folded={folded.layers || undefined}>
       <PageSection board={board} state={state} />
+      <SectionEdge section="pages" label="Height of the pages" />
       <Layers board={board} state={state} onMenu={onMenu} />
     </div>
   )

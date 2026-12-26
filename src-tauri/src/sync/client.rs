@@ -243,6 +243,57 @@ impl Client {
         }
     }
 
+    /// Better Auth answers with errors of another form.
+    async fn auth<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T, Failure> {
+        #[derive(Deserialize)]
+        struct Problem {
+            code: String,
+            #[serde(default)]
+            message: String,
+        }
+        let reply = request.timeout(patience(0)).send().await.map_err(|_| Failure::Offline)?;
+        let status = reply.status();
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(Failure::SignedOut);
+        }
+        let body = read(reply, MAX_ANSWER).await?;
+        if status.is_success() {
+            return serde_json::from_slice(&body).map_err(|_| Failure::Offline);
+        }
+        // A fault of the server leaves open what became of the request, as a lost answer does.
+        let Problem { code, message } = serde_json::from_slice(&body).ok().filter(|_| status.is_client_error()).ok_or(Failure::Offline)?;
+        Err(Failure::Refused { code, message, file: None })
+    }
+
+    /// Makes a workspace, with this person as its owner. A slug that is taken is refused, so the same one can be tried again.
+    pub async fn make_workspace(&self, name: &str, slug: &str) -> Result<Workspace, Failure> {
+        #[derive(Deserialize)]
+        struct Made {
+            id: String,
+            name: String,
+        }
+        let request = self.request(Method::POST, &["api", "auth", "organization", "create"], &[]).header("content-type", "application/json").body(json!({ "name": name, "slug": slug }).to_string());
+        let Made { id, name } = self.auth(request).await?;
+        Ok(Workspace { id, name, role: "owner".into() })
+    }
+
+    /// The workspace of this person that was made with a slug.
+    pub async fn workspace_made(&self, slug: &str) -> Result<Option<Workspace>, Failure> {
+        #[derive(Deserialize)]
+        struct Listed {
+            id: String,
+            name: String,
+            slug: Option<String>,
+        }
+        let all: Vec<Listed> = self.auth(self.request(Method::GET, &["api", "auth", "organization", "list"], &[])).await?;
+        Ok(all.into_iter().find(|w| w.slug.as_deref() == Some(slug)).map(|w| Workspace { id: w.id, name: w.name, role: "owner".into() }))
+    }
+
+    pub async fn rename_workspace(&self, id: &str, name: &str) -> Result<(), Failure> {
+        let request = self.request(Method::POST, &["api", "auth", "organization", "update"], &[]).header("content-type", "application/json").body(json!({ "organizationId": id, "data": { "name": name } }).to_string());
+        self.auth::<Value>(request).await.map(drop)
+    }
+
     /// Ends the session on the server.
     pub async fn sign_out(&self) -> Result<(), Failure> {
         let request = self.request(Method::POST, &["api", "auth", "sign-out"], &[]).header("content-type", "application/json").body("{}");

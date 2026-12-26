@@ -1,7 +1,8 @@
 import { CaseSensitive, Check, Download, LoaderCircle, Plus, Search, Trash2 } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '../lib/docs'
-import { addGoogleFont, googleFonts, importFonts, removeFont, useFonts } from '../lib/fonts'
+import { addGoogleFont, fontsIn, googleFonts, importFonts, removeFont, useFonts } from '../lib/fonts'
+import { InSpace } from '../lib/spaces'
 import { Tabs, usePopup, useVariable, type Tab } from './fields'
 import { splitName } from './values'
 import { VariableList } from './Variables'
@@ -15,7 +16,7 @@ export function FontPicker({ value, onChange }: { value: string | undefined | nu
   const [open, setOpen] = useState(false), [tab, setTab] = useState<Tab>('own')
   const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), popup = useRef<HTMLDivElement>(null)
   const pick = usePopup(open, setOpen, root, trigger, popup, () => popup.current!.querySelector('input')!.focus())
-  const missing = useFonts((s) => !!value && s.system.length > 0 && ![...s.system, ...s.added.map((a) => a.family)].some((n) => n.toLowerCase() === value.toLowerCase()))
+  const space = useContext(InSpace), missing = useFonts((s) => !!value && s.system.length > 0 && ![...s.system, ...fontsIn(s.added, space).map((a) => a.family)].some((n) => n.toLowerCase() === value.toLowerCase()))
   const variable = useVariable('font'), follows = value === null ? undefined : variable?.now, font = value === null ? 'Mixed' : value ?? USUAL, shown = follows?.name ?? font
   return (
     <div className="font" ref={root} onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}>
@@ -40,7 +41,7 @@ export function FontPicker({ value, onChange }: { value: string | undefined | nu
 }
 
 function FontList({ value, onPick }: { value: string | undefined | null; onPick: (font: string | undefined) => void }) {
-  const { system, added, google } = useFonts()
+  const space = useContext(InSpace) ?? undefined, { system, added: all, google } = useFonts(), added = useMemo(() => fontsIn(all, space), [all, space])
   const [query, setQuery] = useState(''), [at, setAt] = useState(-1), [top, setTop] = useState(0)
   const [offline, setOffline] = useState(''), [busy, setBusy] = useState('')
   const list = useRef<HTMLDivElement>(null), alive = useRef(true)
@@ -84,7 +85,7 @@ function FontList({ value, onPick }: { value: string | undefined | null; onPick:
   }
   const pick = (r: Row | undefined) => {
     if (r?.kind !== 'font') return
-    if (r.from === 'google') run(r.name, () => addGoogleFont(r.name))
+    if (r.from === 'google') run(r.name, () => addGoogleFont(r.name, space))
     else if (!busy) onPick(r.from === 'usual' ? undefined : r.name)
   }
   // Drawing every name in its own font would load hundreds of them, so only the rows in view exist.
@@ -110,7 +111,7 @@ function FontList({ value, onPick }: { value: string | undefined | null; onPick:
                 <span className="check">{isOn(r) && <Check size={14} />}</span>
                 <span className="grow" style={r.from === 'added' || r.from === 'system' ? { fontFamily: `'${r.name}'` } : undefined}>{r.name}</span>
                 {busy === r.name ? <LoaderCircle size={14} className="spin" /> : r.from === 'google' ? <Download size={14} /> : r.from === 'added' &&
-                  <button title="Remove from Openpleat" aria-label={`Remove ${r.name}`} onClick={(e) => { e.stopPropagation(); run(r.name, async () => { await removeFont(r.name); return undefined }) }}><Trash2 size={14} /></button>}
+                  <button title="Remove from Openpleat" aria-label={`Remove ${r.name}`} onClick={(e) => { e.stopPropagation(); run(r.name, async () => { await removeFont(r.name, space); return undefined }) }}><Trash2 size={14} /></button>}
               </div>
             )
           })}
@@ -118,7 +119,7 @@ function FontList({ value, onPick }: { value: string | undefined | null; onPick:
         {!rows.length && <p className="muted">No fonts found.</p>}
       </div>
       {offline && <p className="muted">{offline}</p>}
-      <button className="font-add" disabled={!!busy} onClick={() => run('file', async () => (await importFonts())[0])}><Plus size={14} />Add font files…</button>
+      <button className="font-add" disabled={!!busy} onClick={() => run('file', async () => (await importFonts(space))[0])}><Plus size={14} />Add font files…</button>
     </>
   )
 }

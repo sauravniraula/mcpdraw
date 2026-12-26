@@ -1,6 +1,6 @@
 import type { AddedFont, RenderRequest } from '../../../shared/api'
 import { esc } from '../canvas/svg'
-import { faceFor, useFonts } from '../lib/fonts'
+import { faceFor, fontsIn, useFonts } from '../lib/fonts'
 
 /**
  * PNG and PDF on the web.
@@ -78,8 +78,8 @@ export function facesIn(svg: string, added: AddedFont[]): { family: string; face
 }
 const sources = new Map<string, Promise<string>>()
 /** An SVG image and the server see none of the fonts of this page, so the drawing brings them along. */
-async function fontRules(svg: string): Promise<string> {
-  const used = facesIn(svg, useFonts.getState().added)
+async function fontRules(svg: string, space?: string): Promise<string> {
+  const used = facesIn(svg, fontsIn(useFonts.getState().added, space))
   if (!used.length) return ''
   const { base64 } = await import('../lib/export')
   return (await Promise.all(used.map(async ({ family, face: f }) => {
@@ -117,10 +117,10 @@ function holdText(root: SVGSVGElement, all: boolean) {
 }
 
 /** The picture as the page shows it, or null when only the server can make it. */
-async function draw(svg: string, scale: number): Promise<Uint8Array | null> {
+async function draw(svg: string, scale: number, space?: string): Promise<Uint8Array | null> {
   // A picture inside a picture cannot load anything.
   if (/<image[^>]* (?:xlink:)?href="https?:/i.test(svg)) return null
-  const fonts = await fontRules(svg)
+  const fonts = await fontRules(svg, space)
   const { source, w, h } = lay(svg, (root) => {
     // Boards need nothing, and are the ones drawn often.
     if (/<text(?![^>]*geometricPrecision)/.test(svg)) holdText(root, false)
@@ -148,18 +148,18 @@ async function draw(svg: string, scale: number): Promise<Uint8Array | null> {
 
 const page = (css: string, body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>html,body{margin:0}svg{display:block}${css}</style></head><body>${body}</body></html>`
 
-/** `render` sends a job to the server, `baseOf` gives the address that files beside a document load from. */
-export function exporter(render: (job: RenderJob) => Promise<Uint8Array>, baseOf: (path: string) => Promise<string>): Exporter {
+/** `render` sends a job to the server, `baseOf` gives the address that files beside a document load from, `space` is the workspace whose fonts there are. */
+export function exporter(render: (job: RenderJob) => Promise<Uint8Array>, baseOf: (path: string) => Promise<string>, space?: string): Exporter {
   const html = async (req: RenderRequest) => (req.basePath ? withBase(req.html, await baseOf(req.basePath)) : req.html)
   return {
     async svgToPng(svg, scale = 2) {
-      const png = await draw(svg, scale)
+      const png = await draw(svg, scale, space)
       if (png) return png
-      const fonts = await fontRules(svg), { body, w, h } = lay(svg, (root) => { holdText(root, true); return { body: text(root), ...sizeOf(root) } })
+      const fonts = await fontRules(svg, space), { body, w, h } = lay(svg, (root) => { holdText(root, true); return { body: text(root), ...sizeOf(root) } })
       return render({ kind: 'png', html: page(fonts, body), width: w, height: h, scale: scaleFor(w, h, scale), transparent: true })
     },
     async svgToPdf(svg) {
-      const fonts = await fontRules(svg)
+      const fonts = await fontRules(svg, space)
       const { body, w, h } = lay(svg, (root) => {
         holdText(root, true)
         const { w, h } = sizeOf(root), k = Math.min(1, MAX_PAGE / w, MAX_PAGE / h)
@@ -170,7 +170,7 @@ export function exporter(render: (job: RenderJob) => Promise<Uint8Array>, baseOf
       return render({ kind: 'pdf', html: page(fonts, body), width: w, height: h })
     },
     async svgToPdfPages(svg, breaks) {
-      const fonts = await fontRules(svg)
+      const fonts = await fontRules(svg, space)
       const sheets = lay(svg, (root) => {
         holdText(root, true)
         const { w, h } = sizeOf(root), top = root.getBoundingClientRect().top

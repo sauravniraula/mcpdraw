@@ -96,6 +96,21 @@ export const tauriApi: Api = {
     setWorkspace: (id, on) => invoke('sync_set_workspace', { id, on }),
     now: () => invoke('sync_now'),
     onStatus: on('sync-status')
+  },
+  spaces: {
+    list: () => invoke('spaces_list'),
+    onList: on('spaces'),
+    create: (name) => invoke('spaces_create', { name: name ?? null }),
+    rename: (id, name) => invoke('spaces_rename', { id, name }),
+    changeFolder: (id, toDefault) => invoke('spaces_change_folder', { id, default: toDefault }),
+    measure: (id) => invoke('spaces_measure', { id }),
+    makeCloud: (id) => invoke('spaces_make_cloud', { id }),
+    createCloud: (name) => invoke('spaces_create_cloud', { name }),
+    download: (id) => invoke('spaces_download', { id }),
+    unsent: (id) => invoke('spaces_unsent', { id }),
+    keepLocal: (id) => invoke('spaces_keep_local', { id }),
+    remove: (id, unsaved) => invoke('spaces_remove', { id, unsaved }),
+    browse: (id) => invoke('spaces_browse', { id })
   }
 }
 

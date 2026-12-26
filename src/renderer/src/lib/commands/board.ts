@@ -125,7 +125,7 @@ export const boardCommands: Command[] = [
       document: DOCUMENT, page: PAGE, snap: SNAP,
       elements: list('Elements to add, bottom to top.', object({ type: choice('Kind of element. markdown and html are live document cards.', TYPES), ref: text('A name of your choice that from and to in this call can use as the element id.', { minLength: 1 }), ...FIELDS }, ['type']))
     }, ['elements']),
-    async (a) => {
+    async (a, scope) => {
       boardOf(a.document)
       const at = (i: number) => `elements[${i}]`, refs = new Map<string, number>()
       a.elements.forEach((f, i) => {
@@ -149,7 +149,7 @@ export const boardCommands: Command[] = [
           // The frame an element goes into may be further on in the list.
           const host = refs.get(a.elements[i].in_frame ?? '')
           if (host !== undefined) make(host)
-          made[i] = build(fields[i], got[i], style, at(i), find)
+          made[i] = build(fields[i], got[i], style, at(i), find, scope.space)
         }
         a.elements.forEach((f, i) => { if (!wire(f)) make(i) })
 
@@ -181,7 +181,7 @@ export const boardCommands: Command[] = [
   command<OnBoard & { updates: (Given & { ids: string[] })[] }>(
     'update_elements', 'Sets fields on existing elements in one undo step: position, size, rotation, mirroring, text, styling, connector ends and route, points and closing of a path, card content, name, locked, hidden. Each update applies its fields to all of its ids. A color, size or font can also be "$Name", a variable of the board, and then follows it until the field gets a plain value. Fields you leave out stay as they are, except that a shape or sticky without a new height grows when its new text needs room. x and y on a frame move only the frame; use transform_elements to take its contents along. Use edit_text to change part of a card.',
     object({ document: DOCUMENT, page: PAGE, updates: list('Changes, applied in order.', object({ ids: list('Element ids (not folders).', { type: 'string' }, 1, 10_000), ...FIELDS }, ['ids'])) }, ['updates']),
-    async (a) => {
+    async (a, scope) => {
       const at = (i: number) => `updates[${i}]`, all = a.updates.flatMap((u) => u.ids)
       const got = await Promise.all(atPage(a, all, (board) => a.updates.map((u, i): Loaded | Promise<Loaded> => {
         const { ids, ...f } = u
@@ -199,7 +199,7 @@ export const boardCommands: Command[] = [
             const e = next.get(id) ?? elementOf(board, id, `${at(i)}.ids`)
             if (e.locked && f.locked !== false && Object.keys(f).some((k) => !['name', 'locked', 'hidden'].includes(k))) throw new Error(`${at(i)}.ids: "${id}" is locked. Set locked to false in the same update to change it.`)
             checkPart(board, e, fields, at(i))
-            let n = change(e, fields, at(i), (x) => next.get(x))
+            let n = change(e, fields, at(i), (x) => next.get(x), scope.space)
             const size = f.image_fit === 'crop' && !f.crop ? (got[i].size ?? sizes.get(id)) : undefined
             if (size && n.type === 'image' && !n.crop) n = { ...n, fit: undefined, crop: cropFor(n, size) }
             if (!same(e, n)) next.set(id, n)
@@ -386,7 +386,7 @@ export const boardCommands: Command[] = [
       }, ['name']), 1, MAX_COLORS),
       remove: list('Names of variables to remove. What follows one keeps the value it has.', { type: 'string' }, 1, MAX_COLORS)
     }, ['kind']),
-    (a) => {
+    (a, scope) => {
       const { board } = boardOf(a.document), [key, needed, fields] = KINDS[a.kind], before: Variable[] = board.get()[key]
       if (!a.set && !a.remove) throw new Error('Give set, remove, or both.')
       let next = before
@@ -405,7 +405,7 @@ export const boardCommands: Command[] = [
         if (!v && s[needed] === undefined) throw new Error(`${at}.${needed} is required for the new ${a.kind} "${s.name}".`)
         const values = {
           ...(s.light !== undefined ? { light: plain(s.light, `${at}.light`) } : {}), ...(s.dark !== undefined ? { dark: s.dark === null ? undefined : plain(s.dark, `${at}.dark`) } : {}),
-          ...(s.value !== undefined ? { value: s.value } : {}), ...(s.font !== undefined ? { font: fontFor(s.font, `${at}.font`) } : {}), ...(s.new_name !== undefined ? { name: tidy(s.new_name, `${at}.new_name`) } : {})
+          ...(s.value !== undefined ? { value: s.value } : {}), ...(s.font !== undefined ? { font: fontFor(s.font, `${at}.font`, scope.space) } : {}), ...(s.new_name !== undefined ? { name: tidy(s.new_name, `${at}.new_name`) } : {})
         }
         next = v ? next.map((x) => (x === v ? { ...x, ...values } : x)) : [...next, { id: uid(), name: tidy(s.name, `${at}.name`), ...values } as Variable]
       }
@@ -481,8 +481,8 @@ export function pageParts(a: OnBoard, ids?: string[], region?: Region) {
   })
 }
 /** Draws a page without the screen, so it works while the window is hidden. */
-export async function boardPicture(a: OnBoard, ids: string[] | undefined, region: Region | undefined, maxSize: number): Promise<Uint8Array> {
-  const { els, background, box, masks } = pageParts(a, ids, region), svg = await boardSvg(els, background, box, undefined, masks)
+export async function boardPicture(a: OnBoard, ids: string[] | undefined, region: Region | undefined, maxSize: number, space?: string): Promise<Uint8Array> {
+  const { els, background, box, masks } = pageParts(a, ids, region), svg = await boardSvg(els, background, box, undefined, masks, space)
   const [, w, h] = /<svg [^>]*?width="([\d.]+)" height="([\d.]+)"/.exec(svg)!
-  return window.api.svgToPng(svg, Math.min(2, maxSize / Math.max(Number(w), Number(h))))
+  return window.api.svgToPng(svg, Math.min(2, maxSize / Math.max(Number(w), Number(h))), space)
 }

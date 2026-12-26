@@ -8,12 +8,14 @@ import { activate, closeDoc, newDoc, openFile, saveDoc, setText, useDocs, type D
 import { base64, exportBoard, exportText } from '../export'
 import { isLive, sent } from '../live'
 import { setTheme, THEMES, useTheme, type Theme } from '../theme'
-import { openPage, selectionOf } from '../selection'
 import { useWorkspace } from '../workspace'
+import { openPage, selectionOf } from '../selection'
 import { boardPicture, pageParts, REGION, type Region } from './board'
 import { atPage, cut, docOf, DOCUMENT, elementOf, IDS, PAGE, pageList, staying, textOf, type OnBoard } from './context'
 import { panels } from './files'
+import { workspaces } from './spaces'
 import { absolutePath, choice, command, flag, integer, list, object, READS, text, type Command } from './schema'
+import type { Scope } from './scope'
 
 const EXTENSION: Record<DocKind, string> = { canvas: 'board', markdown: 'md', html: 'html' }
 const KIND_NAME: Record<DocKind, string> = { canvas: 'board', markdown: 'markdown', html: 'html' }
@@ -56,17 +58,17 @@ function onlyBoards(a: object, ...keys: string[]) {
   for (const k of keys) if ((a as Record<string, unknown>)[k] !== undefined) throw new Error(`${k} only applies to boards.`)
 }
 
-function summary(d: Doc) {
+function summary(d: Doc, active = d.id === useDocs.getState().active) {
   return {
-    id: d.id, name: d.name, kind: KIND_NAME[d.kind], path: d.path, unsaved: d.dirty, active: d.id === useDocs.getState().active,
+    id: d.id, name: d.name, kind: KIND_NAME[d.kind], path: d.path, unsaved: d.dirty, active,
     ...(d.kind === 'canvas' ? { elements: pageList(d.board).reduce((n, p) => n + p.elements, 0), pages: d.board.get().pages.length, page: openPage(d.board) } : { characters: d.text.length })
   }
 }
 
 /** What the person has selected on the board in front of them, if anything. */
-function picked() {
-  const { docs, active } = useDocs.getState(), d = docs.find((x) => x.id === active)
-  return d?.kind === 'canvas' && d.board.get().selection.length ? { selection: { document: d.id, page: openPage(d.board), ...selectionOf(d.board) } } : {}
+function picked(scope: Scope) {
+  const d = scope.front()
+  return scope.onScreen(d) && d?.kind === 'canvas' && d.board.get().selection.length ? { selection: { document: d.id, page: openPage(d.board), ...selectionOf(d.board) } } : {}
 }
 
 function checkFree(path: string, kind: DocKind, own?: string) {
@@ -77,15 +79,16 @@ function checkFree(path: string, kind: DocKind, own?: string) {
 /** The text document that a command without an element is for. */
 const sourceOf = (a: OnBoard) => { const d = textOf(a.document); onlyBoards(a, 'page'); return d }
 const lines = (s: string) => s.replace(/\r\n?/g, '\n')
-/** The interface reports failures as a notice; a caller needs them as an error. */
-const failure = (or: string) => new Error(useDocs.getState().toast?.error ? useDocs.getState().toast!.text : or)
-const added = () => { const { docs, active } = useDocs.getState(); return docs.find((d) => d.id === active)! }
+const notice = () => useDocs.getState().toast
+/** The interface reports failures as a notice; a caller needs them as an error. Only one that is about what the caller did, since others can be about anything. */
+const failure = (or: string, own: boolean) => new Error(own && notice()?.error ? notice()!.text : or)
 
 async function open(path: string) {
   const file = await window.api.mcpOpenPath(path), before = useDocs.getState().docs.find((d) => d.path === file.path)
+  const said = notice()
   openFile(file)
   const d = useDocs.getState().docs.find((x) => x.path === file.path)
-  if (!d) throw failure(`Could not open ${file.name}`)
+  if (!d) throw failure(`Could not open ${file.name}`, notice() !== said)
   // A clean tab whose file changed on disk is replaced by a fresh one.
   return { ...summary(d), ...(before ? (before.id === d.id ? { already_open: true } : { reloaded: true }) : {}) }
 }
@@ -96,6 +99,8 @@ async function store(d: Doc, path: string, overwrite = false) {
   let problem: unknown
   const saved = await saveDoc(d.id, !own, async ({ content, version }) => {
     try {
+      // Another save may have come first.
+      docOf(d.id)
       if (own && !overwrite && version) {
         // A file that is gone is simply written again.
         const now = await window.api.mcpOpenPath(path).catch(() => null)
@@ -105,7 +110,7 @@ async function store(d: Doc, path: string, overwrite = false) {
     } catch (e) { problem = e; return null }
   })
   if (problem) throw problem
-  if (!saved) throw failure('Could not save.')
+  if (!saved) throw failure('Could not save.', !!notice()?.text.startsWith(`${d.name}: `) || !window.api.web)
 }
 
 /** Shrinks a PNG to a longest side, optionally cutting out a region given in page pixels. */
@@ -130,10 +135,10 @@ const ELEMENT = text('Id of a markdown or html card, when the document is a boar
 const ABOUT = 'For a board, page is the one on screen; get_board lists them all. selection is what the person has selected on the board in front, which is what they mean by "this"; its ids work in read_elements and every other command. Call this first. Documents are boards (.board, a drawing canvas without edges), markdown (.md) or html (.html).'
 
 export const documentCommands: Command[] = [
-  command('get_status', 'Lists the open documents (tabs) with their ids, kind, path and unsaved state, the library (the folder the person keeps documents in), which panels show, the theme, and whether auto save is on. ' + ABOUT,
-    object({}), async () => {
-      const { web } = window.api, { docs, autoSave } = useDocs.getState()
-      return { documents: docs.map(summary), library: useWorkspace.getState().root, panels: panels(), theme: useTheme.getState().theme, ...(web ? { read_only: !canEdit(web.workspace.role) } : { auto_save: autoSave }), ...picked() }
+  command('get_status', 'Lists the open documents (tabs) with their ids, kind, path and unsaved state, the library (the folder of the first workspace, which also has the folders of most others), the workspaces with their folders, which can be anywhere on the computer (kind is local or cloud, and new files belong into the one that is open unless the person wants them elsewhere), which panels show, the theme, and whether auto save is on. ' + ABOUT,
+    object({}), async (_, scope) => {
+      const { web } = window.api, { autoSave } = useDocs.getState(), { library } = useWorkspace.getState(), front = scope.front()
+      return { documents: scope.docs().map((d) => summary(d, d === front)), library: (!web && library) || scope.library(), ...(window.api.spaces ? { workspaces: await workspaces() } : {}), panels: panels(), theme: useTheme.getState().theme, ...(web ? { read_only: !canEdit(web.at(scope.space!)!.workspace.role) } : { auto_save: autoSave }), ...picked(scope) }
     }, { ...READS, web: { description: 'Lists the documents that are open in the browser tab of the person with their ids, kind, path and unsaved state, the library (the workspace of the person; every path starts with its path), which panels show, and the theme. read_only is true when the person can only view the workspace. A document that has a path saves itself, and unsaved is true until its latest changes have arrived. ' + ABOUT } }),
 
   command<{ theme: Theme }>('set_theme', 'Sets the look of the interface. It does not change documents.',
@@ -147,13 +152,12 @@ export const documentCommands: Command[] = [
 
   command<{ kind: string; text?: string; path?: string; overwrite?: boolean }>('create_document', 'Creates a document in a new tab and makes it active. With a path it is saved there right away; without one it stays unsaved. Use a path inside the library (see get_status) unless the person wants it elsewhere. Returns its id.',
     object({ kind: choice('Kind of document.', ['board', 'markdown', 'html']), text: text('Full text of a markdown or html document. Fill a board with create_elements.'), path: absolutePath('File to create, ending in .board, .md or .html.'), overwrite: OVERWRITE }, ['kind']),
-    async (a) => {
+    async (a, scope) => {
       const kind: DocKind = a.kind === 'board' ? 'canvas' : (a.kind as DocKind)
       if (kind === 'canvas' && a.text !== undefined) throw new Error('text does not apply to a board. Create it, then use create_elements.')
       if (a.path === undefined) {
         if (a.overwrite !== undefined) throw new Error('overwrite needs a path.')
-        newDoc(kind)
-        const { id } = added()
+        const id = newDoc(kind, scope.space ?? undefined)
         if (a.text !== undefined) { const next = lines(a.text); await write(id, () => next) }
         return summary(docOf(id))
       }
@@ -181,7 +185,7 @@ export const documentCommands: Command[] = [
 
   command<{ document?: string; unsaved?: 'save' | 'discard' }>('close_document', 'Closes a tab. If it has unsaved changes you must say what happens to them; discard loses them for good.',
     object({ document: DOCUMENT, unsaved: choice('What to do with unsaved changes.', ['save', 'discard']) }),
-    async (a) => {
+    async (a, scope) => {
       const { id } = docOf(a.document)
       // What was changed a moment ago is on its way and needs no question.
       if (isLive(id)) await sent(id)
@@ -196,7 +200,7 @@ export const documentCommands: Command[] = [
         }
       }
       await closeDoc(d.id, true)
-      return { closed: d.id, active: useDocs.getState().active }
+      return { closed: d.id, active: scope.front()?.id ?? null }
     }, { keeps: true }),
 
   command<OnBoard & { element?: string; offset?: number; limit?: number }>('read_text', 'Reads the source of a markdown or html document, or of a card on a board. Long text comes in parts.',
@@ -250,17 +254,17 @@ export const documentCommands: Command[] = [
 
   command<OnBoard & { path: string; overwrite?: boolean; ids?: string[] }>('export_document', 'Writes a document as PDF, PNG, SVG or a self-contained HTML page, chosen by the ending of the path. Of a board it is one page. Cards on it stay live in HTML. Hidden elements are left out.',
     object({ document: DOCUMENT, page: PAGE, path: absolutePath('File to write, ending in .pdf, .png, .svg or .html.'), overwrite: OVERWRITE, ids: { ...IDS, description: 'For a board: export only these elements or folders. A frame brings what is on it.' } }, ['path']),
-    async (a) => {
+    async (a, scope) => {
       const d = docOf(a.document), format = a.path.toLowerCase().split('.').pop() as ExportFormat
       if (!['pdf', 'png', 'svg', 'html'].includes(format)) throw new Error('path must end in .pdf, .png, .svg or .html.')
       const title = kindFromName(d.name) ? d.name.replace(/\.[^.]+$/, '') : d.name
       let data: Uint8Array | string
       if (d.kind === 'canvas') {
         const { els, background, masks } = pageParts(a, a.ids)
-        data = await exportBoard(format, els, background, title, masks)
+        data = await exportBoard(format, els, background, title, masks, scope.space ?? undefined)
       } else {
         onlyBoards(a, 'ids', 'page')
-        data = await exportText(format, d.kind, d.text, d.path, await baseOf(d), title)
+        data = await exportText(format, d.kind, d.text, d.path, await baseOf(d), title, scope.space ?? undefined)
       }
       return { path: (await window.api.mcpWritePath(a.path, data, a.overwrite ?? false)).path, format }
     }, { keeps: true }),
@@ -271,11 +275,11 @@ export const documentCommands: Command[] = [
       region: { ...REGION, description: 'Part to draw: board units for a board, pixels from the top left for a page (840 wide for markdown, 1280 for html).' },
       max_size: integer('Longest side of the image in pixels, default 1600.', 64, 4096)
     }),
-    async (a) => {
+    async (a, scope) => {
       const d = docOf(a.document), max = a.max_size ?? 1600
-      if (d.kind === 'canvas') return { image: base64(await boardPicture(a, a.ids, a.region, max)) }
+      if (d.kind === 'canvas') return { image: base64(await boardPicture(a, a.ids, a.region, max, scope.space ?? undefined)) }
       onlyBoards(a, 'ids', 'page')
-      const png = await exportText('png', d.kind, d.text, d.path, await baseOf(d)) as Uint8Array
+      const png = await exportText('png', d.kind, d.text, d.path, await baseOf(d), undefined, scope.space ?? undefined) as Uint8Array
       return { image: await fitPicture(png, d.kind === 'markdown' ? 840 : 1280, max, a.region) }
     }, READS),
 

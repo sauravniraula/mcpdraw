@@ -36,7 +36,7 @@ const centre = async (page: Page, name: string) => { const b = (await row(page, 
 
 test('shows the library lazily and opens documents from it', async ({ app, page }) => {
   const root = await openFolder(app, page)
-  await expect(page.getByRole('heading', { name: 'Project' })).toBeVisible()
+  await expect(page.locator('.workspace').getByRole('heading', { name: 'My workspace' })).toBeVisible()
   expect(await names(page)).toEqual(['assets', 'docs', 'data.csv', 'note 2.md', 'note 10.md', 'page.html', 'photo.png', 'plan.board'])
   await expect(row(page, 'data.csv')).toHaveClass(/is-unsupported/)
   await expect(row(page, 'note 2.md')).not.toHaveClass(/is-unsupported/)
@@ -364,7 +364,9 @@ test('moves to another folder and back, with or without the files', async ({ app
   // With the files: what was unfolded stays so, and the open tab saves to the new place.
   app.nextLibrary = { path: other, move: true }
   await menu('Change folder…')
-  await expect(tree(page)).toHaveAccessibleName('Synced')
+  await expect.poll(async () => (await app.call('get_status')).library.path).toBe(other)
+  // The list is named like the title above it, wherever its folder is.
+  await expect(tree(page)).toHaveAccessibleName('My workspace')
   await expect(row(page, 'end.md')).toBeVisible()
   await page.locator('section:not([hidden]) .cm-content').click()
   await page.keyboard.type('moved ')
@@ -380,12 +382,12 @@ test('moves to another folder and back, with or without the files', async ({ app
   await expect(page.getByText('Nothing here yet')).toBeVisible()
   expect(existsSync(join(other, 'docs/deep/end.md'))).toBe(true)
 
-  // From the File menu, and refused where it would replace something.
+  // Refused where it would replace something.
   writeFileSync(join(root, 'docs'), '')
   await app.emit('workspace-change', [root])
   await expect(row(page, 'docs')).toBeVisible()
   app.nextLibrary = { path: other, move: true }
-  await app.menu('change-library')
+  await menu('Change folder…')
   await expect(page.getByText('nothing was moved')).toBeVisible()
   await expect(row(page, 'docs')).toBeVisible()
 

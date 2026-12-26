@@ -7,14 +7,16 @@ import { fileCommands } from './files'
 import { fontCommands } from './fonts'
 import { guideCommands } from './guide'
 import { pageCommands } from './pages'
-import type { Command } from './schema'
+import { schemaOf, type Command } from './schema'
+import { pin, scopeOf, stays, within, type Scope } from './scope'
 import { shapeCommands } from './shapes'
+import { spaceCommands } from './spaces'
 import { syncCommands } from './sync'
 
 export type { Command } from './schema'
 
 /** Everything a person can do in the app, for callers that cannot see the screen. */
-export const commands: Command[] = [...guideCommands, ...documentCommands, ...boardCommands, ...pageCommands, ...shapeCommands, ...fontCommands, ...fileCommands, ...syncCommands]
+export const commands: Command[] = [...guideCommands, ...documentCommands, ...boardCommands, ...pageCommands, ...shapeCommands, ...fontCommands, ...fileCommands, ...spaceCommands, ...syncCommands]
 
 const byName = new Map(commands.map((c) => [c.name, c]))
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -23,20 +25,34 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 export const webTools = (): McpToolInfo[] => commands.flatMap(({ name, description, inputSchema, readOnly, look, web }) => (web === false ? [] : [{ name, description, inputSchema, ...web, readOnly: !!readOnly, look: !!look }]))
 
 /** Refuses what the person cannot do either. A board that is only viewed leaves changes out without a word, and the caller would take them as made. */
-function checkAccess(c: Command, args: { document?: string; to_document?: string }) {
-  const { web } = window.api
-  if (!web || c.look) return
-  if (!canEdit(web.workspace.role)) throw new Error(`The person can only view "${web.workspace.name}", so ${c.name} does not work here. Commands that only read or show something do.`)
-  if (c.keeps || !c.inputSchema.properties?.document) return
-  const { docs, active } = useDocs.getState(), d = docs.find((x) => x.id === (args.to_document ?? args.document ?? active)), live = d && useLive.getState()[d.id]
-  if (live && !live.canEdit) throw new Error(`"${d.name}" cannot be changed now, because the person ${live.state === 'signed-out' ? 'has been signed out. They can sign in again in the browser tab' : 'can only view it'}.`)
+function checkAccess(c: Command, { space }: Scope, args: { document?: string; to_document?: string }) {
+  if (c.look || space === null) return
+  const { workspace } = window.api.web!.at(space)!
+  if (!canEdit(workspace.role)) throw new Error(`The person can only view "${workspace.name}", so ${c.name} does not work here. Commands that only read or show something do.`)
+  const id = args.to_document ?? args.document, live = id === undefined || c.keeps ? undefined : useLive.getState()[id]
+  if (live && !live.canEdit) throw new Error(`"${useDocs.getState().docs.find((d) => d.id === id)?.name}" cannot be changed now, because the person ${live.state === 'signed-out' ? 'has been signed out. They can sign in again in the browser tab' : 'can only view it'}.`)
 }
 
-export async function runCommand(name: string, args: unknown): Promise<unknown> {
-  const c = byName.get(name)
-  if (!c || (window.api.web && c.web === false)) throw new Error(`There is no command named "${name}".`)
-  checkAccess(c, args ?? {})
-  return c.run((args ?? {}) as never)
+/**
+ * Runs a tool. On the web `space` is the workspace that the calling app was let into, and nothing outside of it exists for the call,
+ * whatever else is open or chosen on the page. This is the only place where that is decided. See docs/cloud/MCP.md.
+ */
+export async function runCommand(name: string, args: unknown, space: string | null = null): Promise<unknown> {
+  const { web } = window.api, c = byName.get(name), given = args && typeof args === 'object' ? args : {}
+  if (!c || (web && c.web === false)) throw new Error(`There is no command named "${name}".`)
+  if (web && (space === null || !web.at(space))) throw new Error('The person is not in this workspace any more.')
+  const scope = scopeOf(web ? space : null)
+  // Who may change nothing hears that first.
+  if (!c.look) checkAccess(c, scope, {})
+  const own = within(scope, schemaOf(c), given)
+  checkAccess(c, scope, own)
+  const release = pin(scope, own)
+  try {
+    const result = await c.run(own as never, scope)
+    // What was read of a document that has left meanwhile is not for this app either.
+    useDocs.getState().docs.forEach((d) => Object.values(own).includes(d.id) && stays(d))
+    return result
+  } finally { release() }
 }
 
 /** Offers the commands to the MCP server and answers its calls. Returns a function that stops answering. */
