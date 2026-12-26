@@ -21,11 +21,10 @@ export function spaceMenu(s: Space, on: SpaceActions, rename: () => void): MenuI
     [...named, ...item('People…', Users, on.people), ...item('Copy link', Link, on.copyLink)],
     [...item('Leave…', LogOut, on.leave, s.last ? { disabled: true, note: 'Only owner' } : {}), ...(s.role === 'owner' ? item('Delete…', Trash2, on.delete, { danger: true }) : [])]
   ]
-  const gone = [named, s.kind === 'local' ? item('Take off the list…', Trash2, on.trash, { danger: true }) : [...(s.out ? [] : item('See what is wrong', TriangleAlert, on.explain)), ...item('Remove from this computer', FolderMinus, on.remove)]]
+  const gone = [s.kind === 'local' ? [...named, ...item('Choose folder…', FolderInput, on.changeFolder)] : named, s.kind === 'local' ? item('Take off the list…', Trash2, on.trash, { danger: true }) : [...(s.out ? [] : item('See what is wrong', TriangleAlert, on.explain)), ...item('Remove from this computer', FolderMinus, on.remove)]]
   const local = [
-    [...named, ...finder],
+    [...named, ...finder, ...item('Change folder…', FolderInput, on.changeFolder), ...(s.elsewhere ? item('Use default folder', RotateCcw, on.usualFolder) : [])],
     item('Make it a cloud workspace…', CloudUpload, on.makeCloud),
-    s.home ? [...item('Change folder…', FolderInput, on.changeFolder), ...item('Use default folder', RotateCcw, on.usualFolder)] : [],
     item('Move to trash', Trash2, on.trash, s.home ? { disabled: true, note: 'Always here' } : { danger: true })
   ]
   const away = [[...item('Download to this computer', CloudDownload, on.open), ...named, ...item('Open in browser', ExternalLink, on.browse)]]

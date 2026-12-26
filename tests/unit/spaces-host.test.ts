@@ -4,7 +4,7 @@ import type { SpaceInfo } from '../../src/shared/api'
 // Cleaning HTML needs a real page, and nothing here cleans any.
 vi.mock('dompurify', () => ({ default: { addHook() {}, sanitize: (s: string) => s } }))
 
-const space = (more: Partial<SpaceInfo> & { id: string; name: string }): SpaceInfo => ({ kind: 'local', folder: null, cloud: null, role: null, away: false, out: false, gone: false, state: null, copies: 0, moving: null, ...more })
+const space = (more: Partial<SpaceInfo> & { id: string; name: string }): SpaceInfo => ({ kind: 'local', folder: null, cloud: null, role: null, away: false, out: false, gone: false, state: null, copies: 0, moving: null, place: null, outside: false, ...more })
 const MINE = space({ id: 'mine', name: 'My workspace', folder: '/lib' }), GARDEN = space({ id: 'g', name: 'Garden', folder: '/lib/Garden' })
 
 let list: SpaceInfo[], store: Map<string, string>, tell: (all: SpaceInfo[]) => void, listed: string[]
@@ -54,7 +54,29 @@ describe('the workspaces of the desktop app', () => {
     tell([MINE, { ...GARDEN, folder: '/lib/Work/Beds' }])
     expect(h.folder()).toBe('/lib/Work/Beds')
     tell([MINE, { ...GARDEN, folder: null, gone: true }])
-    await vi.waitFor(() => expect(h.error()).toContain('take the workspace off the list'))
+    await new Promise((ok) => setTimeout(ok, 20))
+    expect(h.error()).toContain('choose it where it is now')
+  })
+
+  it('leave the tabs of files that stay alone when a folder changes, whoever tells first', async () => {
+    const plans = { ...GARDEN, folder: '/else/Plans', place: '/else/Plans', outside: true }
+    let answer: (v: { moved: boolean } | null) => void = () => {}
+    ;(window.api.spaces as unknown as { changeFolder: () => Promise<unknown> }).changeFolder = () => new Promise((ok) => { answer = ok })
+    for (const moved of [false, true]) {
+      list = [MINE, GARDEN]
+      const h = await start(), docs = await import('../../src/renderer/src/lib/docs')
+      const { useSpaces } = await import('../../src/renderer/src/lib/spaces')
+      docs.useDocs.setState({ docs: [{ id: 'd', path: '/lib/Garden/a.md', name: 'a.md', kind: 'markdown', text: '', dirty: true } as never], active: 'd' })
+      await h.choose('g')
+      useSpaces.getState().on!.changeFolder!('g')
+      tell(list = [MINE, plans])
+      expect(h.folder(), 'nobody knows yet').toBe('/lib/Garden')
+      answer({ moved })
+      await vi.waitFor(() => expect(h.folder()).toBe('/else/Plans'))
+      expect(docs.useDocs.getState().docs[0].path).toBe(moved ? '/else/Plans/a.md' : '/lib/Garden/a.md')
+      tell([MINE, GARDEN])
+      vi.resetModules()
+    }
   })
 
   it('know the workspace of a file, the inner one first', async () => {

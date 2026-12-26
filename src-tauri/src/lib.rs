@@ -530,7 +530,7 @@ pub fn run() {
         workspace::move_entry, workspace::trash_entry, workspace::confirm_trash, workspace::open_entry, workspace::read_entry, workspace::reveal_entry,
         sync::sync_offered, sync::sync_status, sync::sync_sign_in, sync::sync_cancel, sync::sync_sign_out, sync::sync_set_workspace, sync::sync_now,
         sync::workspaces::spaces_list, sync::workspaces::spaces_create, sync::workspaces::spaces_rename, sync::workspaces::spaces_measure, sync::workspaces::spaces_make_cloud, sync::workspaces::spaces_create_cloud,
-        sync::workspaces::spaces_download, sync::workspaces::spaces_unsent, sync::workspaces::spaces_keep_local, sync::workspaces::spaces_remove, sync::workspaces::spaces_browse
+        sync::workspaces::spaces_download, sync::workspaces::spaces_unsent, sync::workspaces::spaces_keep_local, sync::workspaces::spaces_remove, sync::workspaces::spaces_browse, sync::places::spaces_change_folder
     ];
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
@@ -555,6 +555,7 @@ pub fn run() {
         .manage(Previews::default())
         .manage(workspace::Workspaces::default())
         .manage(spaces::Known::default())
+        .manage(spaces::Outside::default())
         .register_asynchronous_uri_scheme_protocol("preview", |ctx, req, responder| {
             let app = ctx.app_handle().clone();
             tauri::async_runtime::spawn_blocking(move || responder.respond(app.state::<Previews>().respond(&req)));

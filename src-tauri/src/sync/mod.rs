@@ -1,16 +1,17 @@
 //! Keeps workspaces of the cloud in folders of the library. `engine.rs` compares and moves files, `client.rs` talks to
-//! the server, `session.rs` signs in and keeps the session, `workspaces.rs` changes which folders there are. This part
-//! decides when, and tells the page how it stands.
+//! the server, `session.rs` signs in and keeps the session, `workspaces.rs` changes which workspaces there are,
+//! `places.rs` which folder a local one has. This part decides when, and tells the page how it stands.
 //!
 //! The store of the sync is locked for as long as a run takes. Whoever wants to change something ends the run first,
 //! which may stop at any point where it waits for the network, and starts it again afterwards.
 
 mod client;
 mod engine;
+pub mod places;
 mod session;
 pub mod workspaces;
 
-use crate::spaces::{Book, Known};
+use crate::spaces::{Book, Known, Outside};
 use crate::{data_dir, files, library, workspace, Reply};
 use client::{Client, Failure, Me, User, Workspace};
 use engine::{First, Folder, Job, Outcome, Stop};
@@ -140,6 +141,9 @@ struct Host {
     moved: Box<dyn Fn(&Path, Option<&Path>) + Send + Sync>,
     /// The folders that are not shown as part of the library.
     known: Known,
+    /// The folders of local workspaces outside it.
+    outside: Outside,
+    home: Option<PathBuf>,
 }
 
 struct Core {
@@ -703,6 +707,8 @@ pub fn start(app: &AppHandle) {
         spaces: Box::new(move |all| drop(listed.emit_to("main", "spaces", all))),
         moved: Box::new(move |from, to| workspaces::follow(&follower, from, to)),
         known: app.state::<Known>().inner().clone(),
+        outside: app.state::<Outside>().inner().clone(),
+        home: app.path().home_dir().ok(),
         visible: Box::new(move || window.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))),
         data: data.clone(),
     };

@@ -16,8 +16,8 @@ function useOnce(run: () => Promise<unknown>, onClose: () => void) {
 
 const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${Math.round(bytes / 1024 / 1024)} MB`)
 
-/** `large` and `documents` are files the cloud does not take because of their size. They stay in the folder. `mine` is the library itself, whose files get a folder of their own. */
-export function MakeCloud({ name, email, files, bytes, large = 0, documents = 0, mine, run, onClose }: { name: string; email: string; files: number; bytes: number; large?: number; documents?: number; mine?: boolean; run: () => Promise<unknown>; onClose: () => void }) {
+/** `large` and `documents` are files the cloud does not take because of their size. They stay in the folder. `mine` is the library itself, whose files get a folder of their own. `place` is a folder outside the library, where synced ones can't be. */
+export function MakeCloud({ name, email, files, bytes, large = 0, documents = 0, mine, place, run, onClose }: { name: string; email: string; files: number; bytes: number; large?: number; documents?: number; mine?: boolean; place?: string | null; run: () => Promise<unknown>; onClose: () => void }) {
   const { busy, act, notice } = useOnce(run, onClose)
   return (
     <Dialog title={`Make “${name}” a cloud workspace`} className="short" onClose={onClose} foot={<Foot button="Upload" {...{ busy, act, onClose }} />}>
@@ -26,7 +26,7 @@ export function MakeCloud({ name, email, files, bytes, large = 0, documents = 0,
         <p>{files === 0 ? 'What you put into it is' : files === 1 ? `Its one file (${size(bytes)}) is` : `All ${files} files (${size(bytes)}) are`} uploaded and stored privately in the cloud, in the account of <strong><bdi>{email}</bdi></strong>.</p>
         <ul className="points">
           <li><Lock /><span>Nobody else can open it, except people you invite.</span></li>
-          <li><FolderSync /><span>{mine ? `Your files move into a new folder in your library, which is this cloud workspace from then on, and “${name}” stays here, empty.` : 'The folder stays on this computer.'} Changes go both ways.</span></li>
+          <li><FolderSync /><span>{mine ? `Your files move into a new folder in your library, which is this cloud workspace from then on, and “${name}” stays here, empty.` : place ? `Everything in ${place} moves into a new folder in your library, where synced workspaces are.` : 'The folder stays on this computer.'} Changes go both ways.</span></li>
           <li><Globe /><span>You can also work on it in a browser.</span></li>
         </ul>
         {large > 0 && <p className="after">{large === 1 ? '1 file is larger than 95 MB and stays' : `${large} files are larger than 95 MB and stay`} only on this computer.</p>}

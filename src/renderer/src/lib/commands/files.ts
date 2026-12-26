@@ -11,6 +11,8 @@ function root() {
   if (!open) throw new Error('The library is not available. The person can see why in the sidebar.')
   return open
 }
+/** The open workspace can be missing while the others are there. */
+const anyFolder = () => useWorkspace.getState().library ?? root()
 
 /** The panels that are on screen. */
 export const panels = () => ({ files: !useWorkspace.getState().collapsed, ...visible(usePanels.getState()) })
@@ -30,12 +32,12 @@ export const fileCommands: Command[] = [
       return panels()
     }, { look: true }),
 
-  command<{ path?: string; move_files: boolean }>('set_library', 'Changes the folder the library is in, for everything the person makes from now on. The folders of all other workspaces move along in any case. Do this only when the person asked for it. Nothing is ever replaced: moving fails when the new folder has something of the same name.',
+  command<{ path?: string; move_files: boolean }>('set_library', 'Changes the folder the library is in, for everything the person makes from now on. The folders of all other workspaces that are in it move along in any case. Do this only when the person asked for it. Nothing is ever replaced: moving fails when the new folder has something of the same name.',
     object({ path: absolutePath('The new folder, which is made when it is missing. Leave out for the default folder of the app.'), move_files: flag('Whether the files move along. Otherwise they stay in the old folder, and the library shows what is in the new one.') }, ['move_files']),
     async (a) => ({ library: await setLibrary(a.path ?? null, a.move_files) }), { web: false }),
 
-  command<{ path?: string; offset?: number; limit?: number }>('list_folder', 'Lists the files and folders directly inside the open workspace, or inside another folder of the library. kind is folder, markdown, html, canvas (a board) or other. The folders of other workspaces are not in the list of the library; get_status has them.',
-    listing('Folder inside the library, also one of another workspace. Leave out for the open workspace.'),
+  command<{ path?: string; offset?: number; limit?: number }>('list_folder', 'Lists the files and folders directly inside the open workspace, or inside another folder of the library or of any workspace. kind is folder, markdown, html, canvas (a board) or other. The folders of other workspaces are not in the list of the library; get_status has them.',
+    listing('Folder inside the library or a workspace. Leave out for the open workspace.'),
     async (a) => {
       const path = a.path ?? root().path, offset = a.offset ?? 0, limit = a.limit ?? 200
       // The system promises no order, and pages must not overlap.
@@ -46,10 +48,10 @@ export const fileCommands: Command[] = [
       inputSchema: listing('Folder inside the library. Leave out for the library itself.')
     } }),
 
-  command<{ action: string; path: string; name?: string; to?: string }>('change_files', 'Creates, renames, moves, trashes or reveals one file or folder in the library. create_file and create_folder make "name" inside the folder "path"; a new document also opens in a tab. Never replaces an existing file. trash uses the system trash; a tab with unsaved changes stays open without a file. Open tabs follow a renamed or moved file. reveal shows the file to the person in Finder or the file manager and changes nothing. It works in the folders of all workspaces, but not on such a folder itself; use change_workspaces for that. undo_redo does not cover files.',
+  command<{ action: string; path: string; name?: string; to?: string }>('change_files', 'Creates, renames, moves, trashes or reveals one file or folder in the library or in any workspace. create_file and create_folder make "name" inside the folder "path"; a new document also opens in a tab. Never replaces an existing file. trash uses the system trash; a tab with unsaved changes stays open without a file. Open tabs follow a renamed or moved file. reveal shows the file to the person in Finder or the file manager and changes nothing. The folder of a workspace itself is not one of them; use change_workspaces for that. undo_redo does not cover files.',
     changes(Object.keys(NEEDS)),
     async (a) => {
-      root()
+      anyFolder()
       const needs = NEEDS[a.action]
       for (const k of ['name', 'to'] as const) if ((a[k] !== undefined) !== needs.includes(k)) throw new Error(needs.includes(k) ? `${k} is required for action ${a.action}.` : `${k} does not apply to action ${a.action}.`)
       switch (a.action) {

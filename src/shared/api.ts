@@ -52,7 +52,7 @@ export interface Workspace {
 export interface LibraryChange { moved: string | null; library: Workspace }
 export interface Entry { path: string; name: string; kind: 'folder' | DocKind | 'other' }
 
-/** A workspace of the desktop app: the library itself, a folder in it, or one in the cloud that has no folder here. */
+/** A workspace of the desktop app: the library itself, a folder in it or, for a local one, anywhere else, or one in the cloud that has no folder here. */
 export interface SpaceInfo {
   /** `mine` for the library itself, which is always there and first. Stays when a local one becomes one of the cloud, or the other way round. */
   id: string
@@ -67,8 +67,12 @@ export interface SpaceInfo {
   away: boolean
   /** Kept here for an account that is not signed in, so it is not synced. */
   out: boolean
-  /** The folder was moved out of the library or deleted. */
+  /** The folder was moved away or deleted, or its disk is not connected. */
   gone: boolean
+  /** Where the folder of a local one is, or was last. Null for the library. */
+  place: string | null
+  /** The person chose that folder, outside the library. */
+  outside: boolean
   state: 'busy' | 'offline' | 'look' | 'error' | null
   /** Files that were changed in two places. */
   copies: number
@@ -236,6 +240,11 @@ export interface Api {
     create(name?: string): Promise<string>
     /** Of the cloud, only an owner can, and it is renamed for everyone. */
     rename(id: string, name: string): Promise<void>
+    /**
+     * Asks for another folder for a local one, unless it goes back to one in the library, and whether its files go along.
+     * Null when nothing changed. `moved` is whether what was in the old folder is in the new one.
+     */
+    changeFolder(id: string, toDefault: boolean): Promise<{ moved: boolean } | null>
     measure(id: string): Promise<SpaceSize>
     /** Makes a local one a workspace of the cloud and uploads it. The files of the library itself move into a folder of their own, which `moved` tells. */
     makeCloud(id: string): Promise<{ id: string; moved: { from: string; to: string }[] }>

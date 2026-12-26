@@ -23,11 +23,13 @@ export interface Space {
   moving?: { what: 'down' | 'up'; done: number; of: number }
   /** A cloud workspace that nobody else owns, so it can't be left. */
   last?: boolean
-  /** Desktop: the library itself. It is always there, and where it is can be changed. */
+  /** Desktop: the library itself. It is always there. */
   home?: boolean
+  /** Desktop: the person chose its folder, which is not the usual one. */
+  elsewhere?: boolean
   /** Desktop: kept here for an account that is not signed in, so it is not synced. */
   out?: boolean
-  /** Desktop: its folder is not in the library any more. */
+  /** Desktop: its folder can’t be found. */
   gone?: boolean
 }
 
@@ -47,9 +49,9 @@ export interface SpaceActions {
   remove?(id: string): void
   trash?(id: string): void
   reveal?(id: string): void
-  /** Another place for the library with all workspaces in it, or the usual one again. */
-  changeFolder?(): void
-  usualFolder?(): void
+  /** Another folder for a local one, or the usual one again. For the library, with all workspaces that are in it. */
+  changeFolder?(id: string): void
+  usualFolder?(id: string): void
   browse?(id: string): void
   /** Opens the sync dialog, which has the reason and the way out. */
   explain?(id: string): void

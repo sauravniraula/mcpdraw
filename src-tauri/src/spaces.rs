@@ -1,7 +1,8 @@
 //! The folders of workspaces, and the list of those that are only on this computer.
 //!
-//! “My workspace” is the library itself. Every other workspace is a folder in it with a hidden file that says which one
-//! it is. So it is known after it was renamed or moved in Finder, and nothing that takes its name is mistaken for it.
+//! “My workspace” is the library itself. Every other workspace is a folder with a hidden file that says which one it is.
+//! It is in the library, where it is found after it was renamed or moved in Finder, or, for a local one, wherever the
+//! person chose. Nothing that takes its name or place is mistaken for it.
 //! `sync/workspaces.rs` has what can be done with them, because most of it must not happen in the middle of a sync.
 
 use crate::files::{self, file_name};
@@ -25,6 +26,9 @@ pub const LONGEST_NAME: usize = 80;
 
 /// Mark and path of every workspace with a folder. The paths go from the library on, with / between the names.
 pub type Known = Arc<Mutex<Vec<(String, String)>>>;
+
+/// Mark and place of every local workspace outside the library whose folder is there. The page may use these too.
+pub type Outside = Arc<Mutex<Vec<(String, PathBuf)>>>;
 
 /// Desktop systems take names for the same when they differ in case or Unicode form, and so does the cloud.
 pub fn key(path: &str) -> String {
@@ -117,16 +121,94 @@ pub fn make(library: &Path, name: &str, mark: &str) -> Reply<String> {
             Err(e) => return Err(format!("The folder “{name}” could not be made. {}", files::explain(&e))),
             Ok(()) => {}
         }
-        let text = format!("{mark}\nOpenpleat knows by this file which workspace the folder is. Leave it here.\n");
-        return match fs::write(path.join(MARK), text) {
-            Ok(()) => Ok(name),
-            Err(e) => {
-                discard(&path);
-                Err(format!("The folder “{name}” could not be used. {}", files::explain(&e)))
-            }
-        };
+        return put_mark(&path, mark).map(|()| name).inspect_err(|_| { discard(&path); });
     }
     unreachable!()
+}
+
+/// Says that a folder which is there already belongs to a workspace.
+pub fn put_mark(path: &Path, mark: &str) -> Reply<()> {
+    let text = format!("{mark}\nOpenpleat knows by this file which workspace the folder is. Leave it here.\n");
+    fs::write(path.join(MARK), text).map_err(|e| format!("The folder “{}” could not be used. {}", file_name(path), files::explain(&e)))
+}
+
+/// It is an ordinary folder again.
+pub fn drop_mark(path: &Path, mark: &str) {
+    if marked(path, mark) {
+        let _ = fs::remove_file(path.join(MARK));
+    }
+}
+
+/// Whether two paths are one folder, however they are written. One that can't be reached is compared by name.
+pub fn same(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    if let (Ok(a), Ok(b)) = (fs::metadata(a), fs::metadata(b)) {
+        use std::os::unix::fs::MetadataExt;
+        return (a.dev(), a.ino()) == (b.dev(), b.ino());
+    }
+    let plain = |p: &Path| key(&files::resolve(p).components().collect::<PathBuf>().to_string_lossy());
+    plain(a) == plain(b)
+}
+
+/// Whether a folder is `dir` or inside it, also through links and in other letter case.
+pub fn within(path: &Path, dir: &Path) -> bool {
+    files::resolve(path).ancestors().any(|p| same(p, dir))
+}
+
+/// A folder where another disk begins.
+fn whole_disk(path: &Path) -> bool {
+    let Some(parent) = path.parent() else { return true };
+    #[cfg(unix)]
+    if let (Ok(a), Ok(b)) = (fs::metadata(path), fs::metadata(parent)) {
+        use std::os::unix::fs::MetadataExt;
+        return a.dev() != b.dev();
+    }
+    let _ = parent;
+    false
+}
+
+/// Fails when nothing can be kept in a folder.
+pub fn writable(path: &Path) -> Reply<()> {
+    let probe = path.join(format!(".openpleat-{}", std::process::id()));
+    fs::write(&probe, "").and_then(|()| fs::remove_file(&probe)).map_err(|e| format!("Openpleat can’t keep files in “{}”. {}", file_name(path), files::explain(&e)))
+}
+
+/// What a folder of the person's own choice must keep clear of.
+pub struct Around {
+    pub home: Option<PathBuf>,
+    /// The app's own data, unless the library is there and the folder in it.
+    pub data: Option<PathBuf>,
+    /// Name and folder of the library and of every other workspace.
+    pub others: Vec<(String, PathBuf)>,
+}
+
+/// Whether a local workspace can have this folder. `mark` is its own.
+pub fn check_place(path: &Path, mark: &str, around: &Around) -> Reply<()> {
+    let name = file_name(path);
+    if !path.is_dir() {
+        return Err(format!("“{name}” is not a folder."));
+    }
+    if whole_disk(path) || around.home.as_ref().is_some_and(|h| within(h, path)) {
+        return Err("Choose a folder just for this workspace, not a whole disk or home folder.".into());
+    }
+    for (other, folder) in &around.others {
+        if same(path, folder) {
+            return Err(format!("“{name}” is already the folder of “{other}”. Choose another folder."));
+        }
+        if within(path, folder) {
+            return Err(format!("“{name}” is inside the folder of “{other}”. Choose a folder outside it."));
+        }
+        if within(folder, path) {
+            return Err(format!("“{name}” contains the folder of “{other}”. Choose another folder."));
+        }
+    }
+    if around.data.as_ref().is_some_and(|data| within(path, data) || within(data, path)) {
+        return Err("Openpleat keeps its own data there. Choose another folder.".into());
+    }
+    if mark_of(path).is_some_and(|m| m != mark) {
+        return Err(format!("“{name}” already belongs to another workspace, maybe of another computer. Choose another folder. If nothing uses it any more, delete the hidden file {MARK} in it."));
+    }
+    writable(path)
 }
 
 /// Removes the folder of a workspace that nothing was ever put into.
@@ -224,6 +306,8 @@ pub struct Book {
     pub asked: BTreeMap<String, Asked>,
     /// The files of “My workspace” are on their way into a folder of their own.
     pub moving: Option<Moving>,
+    /// The files of a local workspace are on their way into another folder.
+    pub shift: Option<Shift>,
 }
 
 /// A workspace that is only on this computer.
@@ -231,8 +315,38 @@ pub struct Book {
 pub struct Local {
     pub mark: String,
     pub name: String,
-    /// Where its folder was last.
+    /// Where its folder was last in the library.
     pub path: String,
+    /// The folder the person chose for it, outside the library.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<PathBuf>,
+}
+
+impl Local {
+    /// Its folder, or None when it is gone. One that the person chose is not looked for elsewhere.
+    pub fn find(&mut self, library: Option<&Path>) -> Option<PathBuf> {
+        match &self.at {
+            Some(at) => marked(at, &self.mark).then(|| at.clone()),
+            None => locate(library?, &mut self.path, &self.mark),
+        }
+    }
+
+    /// Where its folder is, or was last.
+    pub fn place(&self, library: Option<&Path>) -> Option<PathBuf> {
+        self.at.clone().or_else(|| library.filter(|_| !self.path.is_empty()).map(|l| at(l, &self.path)))
+    }
+}
+
+/// Written before the first file moves and dropped once all of them are there. If it is still there at the next start,
+/// they go back.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Shift {
+    pub mark: String,
+    pub from: PathBuf,
+    pub to: PathBuf,
+    pub names: Vec<OsString>,
+    /// The new folder was made for this.
+    pub made: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -362,6 +476,45 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_of_choice_keeps_clear_of_everything_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = files::resolve(tmp.path());
+        let dir = |p: &str| { fs::create_dir_all(root.join(p)).unwrap(); root.join(p) };
+        let around = Around { home: Some(dir("home")), data: Some(dir("home/data")), others: vec![("My workspace".into(), dir("home/Library")), ("Garden".into(), dir("elsewhere/Garden")), ("Away".into(), root.join("disk/Away"))] };
+        let check = |p: &Path| check_place(p, "a", &around);
+        assert_eq!(check(&dir("home/Documents/Plans")), Ok(()));
+        // The same letters at the start are not the same folder.
+        assert_eq!((check(&dir("elsewhere/Garden 2")), check(&dir("home/Library-old")), check(&dir("disk/Away too"))), (Ok(()), Ok(()), Ok(())));
+        assert!(fs::read_dir(root.join("home/Documents/Plans")).unwrap().next().is_none(), "the check leaves nothing behind");
+        for (path, why) in [
+            (PathBuf::from("/"), "a whole disk"), (root.join("home"), "home folder"), (root.clone(), "home folder"), (root.join("nope"), "is not a folder"),
+            (root.join("home/Library"), "already the folder of “My workspace”"), (dir("home/Library/deep/er"), "is inside the folder of “My workspace”"), (dir("elsewhere"), "contains the folder of “Garden”"),
+            (root.join("elsewhere/./Garden/"), "already the folder of “Garden”"), (dir("home/data/x"), "its own data"), (dir("disk/Away"), "already the folder of “Away”"), (root.join("disk"), "contains the folder of “Away”"),
+        ] {
+            let said = check(&path).unwrap_err();
+            assert!(said.contains(why), "{path:?}: {said}");
+        }
+        // Another workspace has it, maybe on another computer. Its own mark is no obstacle.
+        put_mark(&dir("home/Theirs"), "b").unwrap();
+        put_mark(&dir("home/Mine"), "a").unwrap();
+        assert!(check(&root.join("home/Theirs")).unwrap_err().contains("already belongs to another workspace"));
+        assert_eq!(check(&root.join("home/Mine")), Ok(()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{symlink, PermissionsExt};
+            symlink(root.join("elsewhere/Garden"), root.join("home/link")).unwrap();
+            assert!(check(&root.join("home/link")).unwrap_err().contains("“Garden”") && check(&root.join("home/link/../Garden/")).unwrap_err().contains("“Garden”"));
+            let closed = dir("home/closed");
+            fs::set_permissions(&closed, fs::Permissions::from_mode(0o500)).unwrap();
+            assert!(check(&closed).unwrap_err().contains("can’t keep files in “closed”"));
+        }
+        // Where the disk does not tell letter cases apart.
+        if root.join("ELSEWHERE").exists() {
+            assert!(check(&root.join("ELSEWHERE/garden")).unwrap_err().contains("already the folder of “Garden”"));
+        }
+    }
+
+    #[test]
     fn names_are_free_text_within_limits() {
         assert_eq!(label("  Plans / 2027: “now”?\n"), Ok("Plans / 2027: “now”?".into()));
         assert!(label(" \t").is_err() && label(&"x".repeat(81)).is_err() && label(&"😀".repeat(41)).is_err());
@@ -369,7 +522,7 @@ mod tests {
         let mut book = Book::default();
         assert_eq!((book.name().to_owned(), book.free_name()), ("My workspace".into(), "New workspace".into()));
         for (name, next) in [("new WORKSPACE", "New workspace 2"), ("New workspace 2", "New workspace 3"), ("Other", "New workspace 3")] {
-            book.local.push(Local { mark: name.into(), name: name.into(), path: String::new() });
+            book.local.push(Local { mark: name.into(), name: name.into(), path: String::new(), at: None });
             assert_eq!(book.free_name(), next);
         }
     }
@@ -380,9 +533,10 @@ mod tests {
         let data = tmp.path().join("deep/data");
         assert_eq!(Book::load(&data), Book::default());
         let book = Book {
-            mine: Some("Desk".into()), local: vec![Local { mark: "a".into(), name: "A".into(), path: "A".into() }],
+            mine: Some("Desk".into()), local: vec![Local { mark: "a".into(), name: "A".into(), path: "A".into(), at: Some("/x/A".into()) }],
             asked: [("a".into(), Asked { account: "x".into(), name: "A".into(), slug: "s".into() })].into(),
             moving: Some(Moving { mark: "m".into(), account: "x".into(), id: "w".into(), name: "Desk".into(), names: vec!["a.md".into()] }),
+            shift: Some(Shift { mark: "a".into(), from: "/a".into(), to: "/b".into(), names: vec!["a.md".into()], made: true }),
         };
         book.save(&data).unwrap();
         assert_eq!(Book::load(&data), book);
