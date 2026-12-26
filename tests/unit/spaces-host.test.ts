@@ -1,0 +1,89 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SpaceInfo } from '../../src/shared/api'
+
+// Cleaning HTML needs a real page, and nothing here cleans any.
+vi.mock('dompurify', () => ({ default: { addHook() {}, sanitize: (s: string) => s } }))
+
+const space = (more: Partial<SpaceInfo> & { id: string; name: string }): SpaceInfo => ({ kind: 'local', folder: null, cloud: null, role: null, away: false, out: false, gone: false, state: null, copies: 0, moving: null, ...more })
+const MINE = space({ id: 'mine', name: 'My workspace', folder: '/lib' }), GARDEN = space({ id: 'g', name: 'Garden', folder: '/lib/Garden' })
+
+let list: SpaceInfo[], store: Map<string, string>, tell: (all: SpaceInfo[]) => void, listed: string[]
+beforeEach(() => {
+  vi.resetModules()
+  list = [MINE, GARDEN]
+  store = new Map()
+  listed = []
+  const element = { dataset: {}, style: { setProperty() {}, removeProperty() {} } }
+  vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) })
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {} }))
+  vi.stubGlobal('document', Object.assign(new EventTarget(), { documentElement: element, createElement: () => element }))
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { api: {
+    setDirty() {}, library: async () => ({ path: '/lib', name: 'lib', isDefault: true }), listDir: async (path: string) => { listed.push(path); return [] }, onWorkspaceChange: () => () => {},
+    spaces: { list: async () => list, onList: (cb: typeof tell) => { tell = cb; return () => {} } }
+  } }))
+})
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
+
+async function start() {
+  const host = await import('../../src/renderer/src/lib/spaces-host'), { useSpaces } = await import('../../src/renderer/src/lib/spaces'), work = await import('../../src/renderer/src/lib/workspace')
+  host.startSpaces()
+  await work.openLibrary()
+  return { ...host, shown: useSpaces.getState, folder: () => work.useWorkspace.getState().root?.path, error: () => work.useWorkspace.getState().error }
+}
+
+describe('the workspaces of the desktop app', () => {
+  it('open the one from last time at once, without a look at the library', async () => {
+    store.set('workspace', 'g')
+    const h = await start()
+    expect([h.shown().open, h.folder(), listed]).toEqual(['g', '/lib/Garden', ['/lib/Garden']])
+  })
+
+  it('open the library when that one is not there any more', async () => {
+    store.set('workspace', 'gone for good')
+    const h = await start()
+    expect([h.shown().open, h.folder()]).toEqual(['mine', '/lib'])
+    await h.choose('g')
+    expect(store.get('workspace')).toBe('g')
+    tell([MINE])
+    await vi.waitFor(() => expect([h.shown().open, h.folder()]).toEqual(['mine', '/lib']))
+  })
+
+  it('follow a folder that got another name or place', async () => {
+    store.set('workspace', 'g')
+    const h = await start()
+    tell([MINE, { ...GARDEN, folder: '/lib/Work/Beds' }])
+    expect(h.folder()).toBe('/lib/Work/Beds')
+    tell([MINE, { ...GARDEN, folder: null, gone: true }])
+    await vi.waitFor(() => expect(h.error()).toContain('take the workspace off the list'))
+  })
+
+  it('know the workspace of a file, the inner one first', async () => {
+    list = [MINE, GARDEN, space({ id: 'n', name: 'Nested', folder: '/lib/Garden/Nested' })]
+    const { of } = (await start()).shown()
+    expect(['/lib/a.md', '/lib/Garden/a.md', '/lib/Garden/Nested/a.md', '/lib/Garden 2/a.md', '/else/a.md'].map(of)).toEqual(['mine', 'g', 'n', 'mine', null])
+  })
+})
+
+describe('the mark of something at work', () => {
+  it('comes after a second and stays for one', async () => {
+    vi.useFakeTimers()
+    const { calm } = await import('../../src/renderer/src/lib/spaces-host'), again = vi.fn(), busy = calm(again)
+    expect(busy('a', true)).toBe(false)
+    vi.advanceTimersByTime(600)
+    // Over before it was worth a word.
+    expect([busy('a', false), busy('a', true)]).toEqual([false, false])
+    vi.advanceTimersByTime(999)
+    expect(busy('a', true)).toBe(false)
+    again.mockClear()
+    vi.advanceTimersByTime(1)
+    expect(again).toHaveBeenCalled()
+    expect([busy('a', true), busy('b', false)]).toEqual([true, false])
+    vi.advanceTimersByTime(200)
+    again.mockClear()
+    expect(busy('a', false)).toBe(true)
+    vi.advanceTimersByTime(799)
+    expect([busy('a', false), again.mock.calls.length]).toEqual([true, 0])
+    vi.advanceTimersByTime(1)
+    expect([again.mock.calls.length, busy('a', false)]).toEqual([1, false])
+  })
+})

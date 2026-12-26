@@ -31,6 +31,7 @@ async function start() {
   void loadFonts()
   window.api.setAutoSave(useDocs.getState().autoSave)
   openLinksOutside()
+  if (import.meta.env.VITE_TARGET !== 'web' && window.api.spaces) (await import('./lib/spaces-host')).startSpaces()
   const { App } = await import('./App')
   createRoot(document.getElementById('root')!).render(<App cloud={cloud} />)
   if (import.meta.env.VITE_TARGET === 'web') return

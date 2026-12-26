@@ -117,11 +117,13 @@ native('keeps documents in one folder of its own', {}, async (app) => {
   assert.ok(!existsSync(join(library, 'Untitled note.md')))
 
   // To another folder, files and open tab included, and there again after a restart.
-  const other = join(app.data, 'Elsewhere')
+  const other = join(app.data, 'Elsewhere'), changeFolder = () => app.run(`
+    document.querySelector('[data-space=mine]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 100 }))
+    await new Promise((ok) => setTimeout(ok, 200)); [...document.querySelectorAll('[role=menuitem]')].find((b) => b.textContent.startsWith('Change folder')).click()`)
   mkdirSync(other)
-  await app.menu('Change Library Folder…'); await app.choose(other); await app.answer('Cancel')
+  await changeFolder(); await app.choose(other); await app.answer('Cancel')
   assert.ok(existsSync(join(library, 'Ideas')), 'cancelled')
-  await app.menu('Change Library Folder…'); await app.choose(other); await app.answer('Move Files')
+  await changeFolder(); await app.choose(other); await app.answer('Move Files')
   await until('the files', () => existsSync(join(other, 'Ideas/Untitled note.md')) && !existsSync(join(library, 'Ideas')))
   await app.type('again '); await app.menu('Save'); await tabs(app, ['Untitled note.md'])
   assert.match(read(join(other, 'Ideas/Untitled note.md')), /again/)

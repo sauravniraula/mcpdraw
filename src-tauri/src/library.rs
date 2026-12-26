@@ -3,8 +3,11 @@
 //! Changing the place can take the files along. That never replaces anything, and is undone when it fails halfway.
 
 use crate::workspace::{self, rename_new, Workspace};
+use crate::spaces::{self, Known};
 use crate::{ask, data_dir, files, recent, renamed, sync, AppState, DialogGuard, Reply};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -77,7 +80,7 @@ pub fn place(app: &AppHandle) -> Reply<(PathBuf, bool)> {
     }
 }
 
-fn contents(dir: &Path) -> io::Result<Vec<std::ffi::OsString>> {
+pub fn contents(dir: &Path) -> io::Result<Vec<OsString>> {
     let names = fs::read_dir(dir)?.map(|e| e.map(|e| e.file_name())).collect::<io::Result<Vec<_>>>()?;
     Ok(names.into_iter().filter(|n| !LITTER.iter().any(|l| n == l)).collect())
 }
@@ -113,19 +116,28 @@ fn remove(path: &Path) -> io::Result<()> {
 
 /// Moves everything in one folder into another. Either all of it moves or nothing does.
 fn move_all(from: &Path, to: &Path) -> Reply<()> {
+    move_some(from, to, None)
+}
+
+/// The same for only some of what is there, each with the name it gets.
+fn move_some(from: &Path, to: &Path, some: Option<&[(PathBuf, OsString)]>) -> Reply<()> {
     let failed = |e: io::Error| format!("Your files could not be moved, so they stay where they are. {}", files::explain(&e));
     fs::create_dir_all(to).map_err(failed)?;
     let (from, to) = (fs::canonicalize(from).map_err(failed)?, fs::canonicalize(to).map_err(failed)?);
-    if to.starts_with(&from) {
+    if some.is_none() && to.starts_with(&from) {
         return Err("The new folder is inside the current one. Choose a folder outside it.".into());
     }
-    let names = contents(&from).map_err(failed)?;
-    if let Some(name) = names.iter().find(|n| fs::symlink_metadata(to.join(n)).is_ok()) {
+    let names: Vec<(PathBuf, OsString)> = match some {
+        Some(some) => some.to_vec(),
+        None => contents(&from).map_err(failed)?.into_iter().map(|n| (n.clone().into(), n)).collect(),
+    };
+    let mut known = HashSet::new();
+    if let Some((_, name)) = names.iter().find(|(_, n)| fs::symlink_metadata(to.join(n)).is_ok() || !known.insert(n)) {
         return Err(format!("The new folder already has something named “{}”, so nothing was moved.", name.to_string_lossy()));
     }
     let mut copied = Vec::new();
     for (i, name) in names.iter().enumerate() {
-        let (a, b) = (from.join(name), to.join(name));
+        let (a, b) = (from.join(&name.0), to.join(&name.1));
         let done = match rename_new(&a, &b) {
             Err(e) if e.kind() == ErrorKind::CrossesDevices => {
                 copied.push(name);
@@ -135,7 +147,7 @@ fn move_all(from: &Path, to: &Path) -> Reply<()> {
         };
         if let Err(e) = done {
             for name in &names[..=i] {
-                let (a, b) = (from.join(name), to.join(name));
+                let (a, b) = (from.join(&name.0), to.join(&name.1));
                 // A copy is dropped only while the original is still there.
                 let _ = if copied.contains(&name) { if fs::symlink_metadata(&a).is_ok() { remove(&b) } else { Ok(()) } } else if name == &names[i] { Ok(()) } else { rename_new(&b, &a) };
             }
@@ -143,8 +155,13 @@ fn move_all(from: &Path, to: &Path) -> Reply<()> {
         }
     }
     // Everything has arrived. An original that can't be removed is only a spare copy.
-    copied.iter().for_each(|n| drop(remove(&from.join(n))));
+    copied.iter().for_each(|n| drop(remove(&from.join(&n.0))));
     Ok(())
+}
+
+/// Where the folders of the other workspaces are in a library.
+fn workspaces(library: &Path, known: &Known) -> Vec<String> {
+    known.lock().unwrap().iter().filter_map(|(mark, path)| { let mut path = path.clone(); spaces::locate(library, &mut path, mark).map(|_| path) }).collect()
 }
 
 /// Whether documents can be kept there.
@@ -175,6 +192,10 @@ fn change(app: &AppHandle, to: Option<PathBuf>, take: bool) -> Reply<Changed> {
     } else {
         check(app, &target)?;
     }
+    let others = workspaces(&from, app.state::<Known>().inner());
+    if from != target && others.iter().any(|p| target.starts_with(spaces::at(&from, p))) {
+        return Err("This is the folder of a workspace, or inside one. Choose another folder.".into());
+    }
     let mut moved = None;
     write(&data, &Settings { path: after.path.as_ref().map(|_| target.clone()) })?;
     if take && from != target && from.is_dir() {
@@ -185,6 +206,16 @@ fn change(app: &AppHandle, to: Option<PathBuf>, take: bool) -> Reply<Changed> {
         recent::follow(&data.join("recent.json"), &from, &target);
         app.state::<AppState>().follow(&from, Some(&target));
         moved = Some(from);
+    } else if from != target && !others.is_empty() {
+        // The other workspaces live in the library wherever it is, so they come along even when the files stay.
+        let some: Vec<(PathBuf, OsString)> = others.iter().map(|p| (spaces::at(Path::new(""), p), spaces::at(Path::new(""), p).file_name().unwrap_or_default().into())).collect();
+        if let Err(e) = move_some(&from, &target, Some(&some)) {
+            write(&data, &before)?;
+            return Err(e);
+        }
+        for (old, name) in &some {
+            sync::workspaces::follow(app, &from.join(old), Some(&target.join(name)));
+        }
     }
     Ok(Changed { moved, library: workspace::open(app, &target, after.path.is_none())? })
 }
@@ -208,7 +239,8 @@ pub async fn library_change(app: AppHandle, window: WebviewWindow, default: bool
         let from = files::resolve(&from);
         if from != target && contents(&from).is_ok_and(|c| !c.is_empty()) {
             let title = if default { "Move your files back to the default folder?".into() } else { format!("Move your files to “{}”?", files::file_name(&target)) };
-            let text = format!("Openpleat will show what is in the new folder. If you leave your files, they stay in {}.", from.display());
+            let others = if app.state::<Known>().lock().unwrap().is_empty() { "" } else { " The folders of your other workspaces move either way." };
+            let text = format!("Openpleat will show what is in the new folder. If you leave your files, they stay in {}.{others}", from.display());
             match ask(&app, title, &text, "Move Files", Some("Leave Files")) {
                 "Move Files" => take = true,
                 "Leave Files" => {}
@@ -266,6 +298,34 @@ mod tests {
         // Into the folder around it.
         move_all(&b.join("deep"), &b).unwrap();
         assert_eq!(read(&b, "two.md"), Some("2".into()));
+    }
+
+    #[test]
+    fn workspaces_come_along_when_the_files_stay() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+        for (name, text) in [("own.md", "own"), ("Team/t.md", "t"), ("Work/Garden/g.md", "g")] {
+            put(&a, name, text);
+        }
+        let some = [("Team", "Team"), ("Work/Garden", "Garden")].map(|(from, to)| (PathBuf::from(from), OsString::from(to)));
+        put(&b, "Garden/other.md", "other");
+        assert!(move_some(&a, &b, Some(&some)).unwrap_err().contains("“Garden”"));
+        assert!(a.join("Team").exists() && a.join("Work/Garden").exists() && !b.join("Team").exists(), "all or none");
+        fs::remove_dir_all(b.join("Garden")).unwrap();
+        move_some(&a, &b, Some(&some)).unwrap();
+        assert_eq!((read(&a, "own.md"), read(&b, "Team/t.md"), read(&b, "Garden/g.md")), (Some("own".into()), Some("t".into()), Some("g".into())));
+        assert!(!a.join("Team").exists() && a.join("Work").exists() && !b.join("own.md").exists());
+        // Two that would get the same name.
+        put(&a, "Team/1.md", "1");
+        put(&a, "Work/Team/2.md", "2");
+        fs::remove_dir_all(b.join("Team")).unwrap();
+        assert!(move_some(&a, &b, Some(&[("Team".into(), "Team".into()), ("Work/Team".into(), "Team".into())])).is_err());
+        assert!(a.join("Team/1.md").exists() && a.join("Work/Team/2.md").exists());
+
+        let known = Known::default();
+        let path = spaces::make(&a, "Crew", "c").unwrap();
+        *known.lock().unwrap() = vec![("c".into(), path), ("gone".into(), "Gone".into())];
+        assert_eq!(workspaces(&a, &known), ["Crew"]);
     }
 
     #[test]

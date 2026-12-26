@@ -12,7 +12,7 @@ let all: Command[], tools: McpToolInfo[], run: (name: string, args: unknown) => 
 const api = { setDirty: () => {} } as { web?: { workspace: CloudWorkspace } }
 beforeAll(async () => {
   // The commands belong to the page, which looks at a few things of the browser while it loads.
-  const element = { dataset: {}, style: { setProperty() {} } }
+  const element = { dataset: {}, style: { setProperty() {}, removeProperty() {} } }
   vi.stubGlobal('localStorage', { getItem: () => null, setItem() {} })
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {} }))
   vi.stubGlobal('document', Object.assign(new EventTarget(), { documentElement: element, createElement: () => element }))
@@ -31,7 +31,7 @@ describe('the tools of the web version', () => {
 
   it('leave out what only a computer has', () => {
     const names = tools.map((t) => t.name)
-    expect(all.map((c) => c.name).filter((n) => !names.includes(n))).toEqual(['set_auto_save', 'show_window', 'set_library', 'get_sync_status', 'sync_now', 'set_workspace_sync'])
+    expect(all.map((c) => c.name).filter((n) => !names.includes(n))).toEqual(['set_auto_save', 'show_window', 'set_library', 'change_workspaces', 'get_sync_status', 'sync_now'])
     expect(names).toEqual(all.map((c) => c.name).filter((n) => names.includes(n)))
     const words = JSON.stringify(tools)
     for (const gone of all.map((c) => c.name).filter((n) => !names.includes(n))) expect(words).not.toContain(gone)

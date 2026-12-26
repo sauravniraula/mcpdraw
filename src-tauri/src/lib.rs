@@ -9,6 +9,7 @@ mod mcp;
 mod preview;
 mod recent;
 mod renamed;
+mod spaces;
 mod sync;
 mod typefaces;
 mod workspace;
@@ -241,11 +242,11 @@ struct Saved {
 }
 
 /// `version` is what the document was opened from; `taken` are the files open in other tabs.
-/// A document without a file goes into the library. `choose` asks for a place instead.
+/// A document without a file goes into `folder`, or else the library. `choose` asks for a place instead.
 /// `quiet` never asks anything, and fails where a person would have to answer.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-async fn save(app: AppHandle, state: State<'_, AppState>, path: Option<String>, name: String, kind: String, content: String, version: Option<String>, taken: Option<Vec<String>>, choose: bool, quiet: Option<bool>) -> Reply<Option<Saved>> {
+async fn save(app: AppHandle, state: State<'_, AppState>, path: Option<String>, name: String, kind: String, content: String, version: Option<String>, taken: Option<Vec<String>>, folder: Option<PathBuf>, choose: bool, quiet: Option<bool>) -> Reply<Option<Saved>> {
     let new = path.is_none() && !choose;
     let mut target = state.allowed(path);
     if quiet == Some(true) {
@@ -265,7 +266,7 @@ async fn save(app: AppHandle, state: State<'_, AppState>, path: Option<String>, 
         }
     }
     if new {
-        if let Some(path) = workspace::keep(&app, &name, &kind, content.as_bytes()) {
+        if let Some(path) = workspace::keep(&app, folder.as_deref(), &name, &kind, content.as_bytes()) {
             state.approve(&path);
             return Ok(Some(Saved { name: files::file_name(&path), path: path.to_string_lossy().into_owned(), version: files::version_of(content.as_bytes()) }));
         }
@@ -437,7 +438,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .items(&[&item("New Canvas", "new-canvas", "CmdOrCtrl+N")?, &item("New Markdown Document", "new-markdown", "CmdOrCtrl+Shift+M")?, &item("New HTML Document", "new-html", "CmdOrCtrl+Shift+H")?])
         .separator().item(&item("Open…", "open", "CmdOrCtrl+O")?)
         .separator().items(&[&item("Save", "save", "CmdOrCtrl+S")?, &item("Save As…", "save-as", "CmdOrCtrl+Shift+S")?]).item(&auto_save).item(&export)
-        .separator().item(&item("Change Library Folder…", "change-library", "")?).item(&item("MCP Server…", "mcp-settings", "")?)
+        .separator().item(&item("New Local Workspace", "new-workspace", "")?).item(&item("MCP Server…", "mcp-settings", "")?)
         .separator().item(&item("Close Tab", "close-tab", "CmdOrCtrl+W")?);
     app.manage(AutoSaveItem(auto_save));
     #[cfg(not(target_os = "macos"))]
@@ -527,7 +528,9 @@ pub fn run() {
         mcp::mcp_approvals, mcp::mcp_approval_reply, mcp::mcp_open_path, mcp::mcp_read_file, mcp::mcp_write_path,
         library::library_change, library::mcp_set_library, workspace::library, workspace::list_dir, workspace::create_entry, workspace::create_document, workspace::rename_entry,
         workspace::move_entry, workspace::trash_entry, workspace::confirm_trash, workspace::open_entry, workspace::read_entry, workspace::reveal_entry,
-        sync::sync_offered, sync::sync_status, sync::sync_sign_in, sync::sync_cancel, sync::sync_sign_out, sync::sync_set_workspace, sync::sync_now
+        sync::sync_offered, sync::sync_status, sync::sync_sign_in, sync::sync_cancel, sync::sync_sign_out, sync::sync_set_workspace, sync::sync_now,
+        sync::workspaces::spaces_list, sync::workspaces::spaces_create, sync::workspaces::spaces_rename, sync::workspaces::spaces_measure, sync::workspaces::spaces_make_cloud, sync::workspaces::spaces_create_cloud,
+        sync::workspaces::spaces_download, sync::workspaces::spaces_unsent, sync::workspaces::spaces_keep_local, sync::workspaces::spaces_remove, sync::workspaces::spaces_browse
     ];
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
@@ -551,6 +554,7 @@ pub fn run() {
         .manage(AppState::default())
         .manage(Previews::default())
         .manage(workspace::Workspaces::default())
+        .manage(spaces::Known::default())
         .register_asynchronous_uri_scheme_protocol("preview", |ctx, req, responder| {
             let app = ctx.app_handle().clone();
             tauri::async_runtime::spawn_blocking(move || responder.respond(app.state::<Previews>().respond(&req)));

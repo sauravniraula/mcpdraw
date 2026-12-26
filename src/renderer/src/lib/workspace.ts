@@ -1,13 +1,16 @@
 import { create } from 'zustand'
 import type { DocKind, Entry, LibraryChange, Workspace } from '../../../shared/api'
-import { activate, detach, newDoc, openFile, relocate, reread, STARTER, toast, UNTITLED, useDocs } from './docs'
+import { activate, detach, keepIn, newDoc, openFile, relocate, reread, STARTER, toast, UNTITLED, useDocs } from './docs'
 
-/** The library, the one folder documents are kept in: listings, selection and every file operation. The sidebar only draws this. */
+/** The folder of the open workspace, which is the library itself unless another one was chosen: listings, selection and every file operation. The sidebar only draws this. */
 
 export type NewKind = DocKind | 'folder'
 export type Edit = { path: string } | { parent: string; kind: NewKind }
 
 interface State {
+  /** The folder all workspaces are in. */
+  library: Workspace | null
+  /** The one that shows: the library itself, or the folder of another workspace. */
   root: Workspace | null
   /** Sorted children by folder path, for the folders that were opened so far. */
   dirs: Record<string, Entry[]>
@@ -23,12 +26,12 @@ interface State {
 }
 
 const KEY = 'canvas.workspace'
-const saved = (): { path?: string; expanded?: string[]; collapsed?: boolean } => {
+const saved = (): { path?: string; expanded?: string[]; collapsed?: boolean; others?: Record<string, string[]> } => {
   try { return JSON.parse(localStorage.getItem(KEY) ?? '{}') } catch { return {} }
 }
 const EMPTY = { dirs: {}, expanded: new Set<string>(), selected: null, cut: null, edit: null, error: null }
 
-export const useWorkspace = create<State>(() => ({ root: null, collapsed: saved().collapsed ?? false, ...EMPTY }))
+export const useWorkspace = create<State>(() => ({ library: null, root: null, collapsed: saved().collapsed ?? false, ...EMPTY }))
 const { getState: get, setState: set } = useWorkspace
 
 useWorkspace.subscribe((s, before) => {
@@ -87,17 +90,29 @@ export async function refresh(dirs?: string[]) {
 }
 
 async function show(root: Workspace) {
-  const last = saved()
-  set({ ...EMPTY, root, expanded: new Set(last.path === root.path ? last.expanded : []) })
+  const last = saved(), others = { ...last.others, ...(last.path && { [last.path]: last.expanded ?? [] }) }
+  localStorage.setItem(KEY, JSON.stringify({ ...last, others: Object.fromEntries(Object.entries(others).filter(([path, open]) => path !== root.path && open.length)) }))
+  keepIn(root.path)
+  set({ ...EMPTY, root, expanded: new Set(others[root.path]) })
   await Promise.all([root.path, ...get().expanded].map(load))
 }
+
+/** Which folder shows when the library is opened. The desktop app has several workspaces in it, see `spaces-host.ts`. */
+let chosen = async (library: Workspace): Promise<Workspace> => library
+export const chooseWith = (fn: typeof chosen) => { chosen = fn }
 
 /** Shows the library in its new place. Open tabs and unfolded folders follow files that moved along. */
 async function adopt({ moved, library }: LibraryChange) {
   if (moved) relocate(moved, library.path)
-  const { expanded } = get()
-  set({ ...EMPTY, root: library, expanded: new Set(moved ? [...expanded].map((d) => rebase(d, moved, library.path) ?? d) : []) })
-  await Promise.all([library.path, ...get().expanded].map(load))
+  const { expanded, root: before } = get()
+  set({ library })
+  let root: Workspace
+  try { root = await chosen(library) } catch (e) { showMissing(reason(e)); return library }
+  keepIn(root.path)
+  // Another workspace than the library itself comes along either way.
+  const from = moved ?? (root.path !== library.path ? before?.path : undefined), to = moved ? library.path : root.path
+  set({ ...EMPTY, root, expanded: new Set(from ? [...expanded].map((d) => rebase(d, from, to) ?? d) : []) })
+  await Promise.all([root.path, ...get().expanded].map(load))
   return library
 }
 /** Asks for another folder for the library, or goes back to the app's own. */
@@ -109,7 +124,25 @@ export const setLibrary = async (path: string | null, moveFiles: boolean) => ado
 
 /** Shows the library. */
 export async function openLibrary() {
-  try { await show(await window.api.library()) } catch (e) { set({ error: reason(e) }) }
+  try {
+    const library = await window.api.library()
+    set({ library })
+    await show(await chosen(library))
+  } catch (e) { showMissing(reason(e)) }
+}
+/** Shows the folder of another workspace. */
+export const showFolder = async (path: string, name: string) => { if (get().root?.path !== path || get().error) await show({ path, name, isDefault: get().library?.isDefault ?? true }) }
+/** There is nothing to show. What is made meanwhile has no place either. */
+export function showMissing(error: string) { keepIn(''); set({ error }) }
+
+/** The folder of a workspace got another name or place. Tabs follow it, and so does the sidebar when it shows it. */
+export async function folderMoved(from: string, to: string) {
+  relocate(from, to)
+  const { root, expanded, selected } = get(), at = (path: string) => rebase(path, from, to) ?? path
+  if (root?.path !== from) return
+  keepIn(to)
+  set({ root: { ...root, path: to }, dirs: {}, expanded: new Set([...expanded].map(at)), selected: selected && at(selected), cut: null, error: null })
+  await refresh()
 }
 
 /** Opens the library and keeps the sidebar current. Returns a function that stops it. */
@@ -138,6 +171,8 @@ export async function expand(dir: string, open = !get().expanded.has(dir)) {
 /** Expands every folder above `path` and selects it. */
 async function reveal(path: string) {
   const root = get().root!.path, above: string[] = []
+  // An AI app also works in workspaces that are not open.
+  if (!inside(path, root)) return
   for (let d = parentOf(path); d !== root && inside(d, root); d = parentOf(d)) above.push(d)
   set((s) => ({ expanded: new Set([...s.expanded, ...above]), selected: path }))
   await Promise.all([root, ...above].map(load))

@@ -2,7 +2,7 @@ import { Check, ChevronDown, Download, FolderOpen, Layers, Monitor, Moon, PanelL
 import { Component, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { create } from 'zustand'
 import { APP_NAME, kindFromName, type DocKind, type ExportFormat, type McpStatus, type MenuCommand } from '../../shared/api'
-import { canEdit, type SyncStatus } from '../../shared/cloud'
+import { canEdit } from '../../shared/cloud'
 import { CanvasView } from './canvas/CanvasView'
 import { DocumentEditor, editorHistory } from './components/DocumentEditor'
 import { Mark } from './components/Art'
@@ -13,6 +13,7 @@ import { McpSettings } from './components/McpSettings'
 import { PanelEdge } from './components/PanelEdge'
 import { Presence } from './components/Presence'
 import { RecentFiles } from './components/RecentFiles'
+import { SpaceQuestions } from './components/SpaceQuestions'
 import { Spaces } from './components/Spaces'
 import { StartTiles } from './components/StartTiles'
 import { Sync } from './components/Sync'
@@ -23,8 +24,10 @@ import { activate, activeDoc, closeAll, closeDoc, exportDoc, setAutoSave, openDi
 import { togglePanel, usePanels, visible } from './lib/panels'
 import { loadRecent, useRecent } from './lib/recent'
 import { useSpaces } from './lib/spaces'
+import { newSpace } from './lib/spaces-host'
+import { useSync } from './lib/sync'
 import { setTheme, THEMES, useTheme, type Theme } from './lib/theme'
-import { attempt, changeLibrary, createDoc, toggleSidebar, useWorkspace } from './lib/workspace'
+import { attempt, createDoc, toggleSidebar, useWorkspace } from './lib/workspace'
 
 const KINDS: [kind: DocKind, title: string, text: string, shortcut: string][] = [
   ['canvas', 'Canvas', 'Edgeless board for shapes, drawing and documents', 'N'],
@@ -34,8 +37,6 @@ const KINDS: [kind: DocKind, title: string, text: string, shortcut: string][] = 
 
 /** Whether the MCP settings are open, and what the server last said about itself. */
 const useMcp = create<{ open: boolean; status: McpStatus | null }>(() => ({ open: false, status: null }))
-/** The same for the sync with the cloud, which only the desktop app has. */
-const useSync = create<{ open: boolean; status: SyncStatus | null }>(() => ({ open: false, status: null }))
 
 /** Menu undo goes to the focused editor or input; otherwise to the active board. */
 function history(cmd: 'undo' | 'redo') {
@@ -60,7 +61,7 @@ function run(cmd: MenuCommand) {
     case 'undo': case 'redo': return history(cmd)
     case 'toggle-sidebar': return toggleSidebar()
     case 'toggle-layers': case 'toggle-properties': dropFocus(); return togglePanel(cmd === 'toggle-layers' ? 'layers' : 'properties')
-    case 'change-library': return void attempt(changeLibrary())
+    case 'new-workspace': return void (window.api.spaces && attempt(newSpace()))
     case 'mcp-settings': return useMcp.setState({ open: true })
     case 'theme-system': case 'theme-light': case 'theme-dark': return setTheme(cmd.slice(6) as Theme)
   }
@@ -389,7 +390,7 @@ function Shell({ cloud }: { cloud: Cloud | null }) {
         <div className="drag" data-tauri-drag-region="" />
         <Presence />
         {board && fold('properties', properties, SlidersHorizontal, () => run('toggle-properties'))}
-        {window.api.sync && <SyncButton status={sync.status} onOpen={() => useSync.setState({ open: true })} />}
+        {window.api.sync && <SyncButton status={sync.status} onOpen={() => useSync.setState({ open: true, begin: false })} />}
         {!web && <McpButton state={!mcp.status?.enabled ? 'off' : mcp.status.error ? 'error' : 'on'} onOpen={() => run('mcp-settings')} />}
         {cloud?.apps}
         <Menu label="Theme" icon={shown === 'dark' ? Moon : Sun} items={themeItems} />
@@ -418,7 +419,8 @@ function Shell({ cloud }: { cloud: Cloud | null }) {
         </main>
       </div>
       {mcp.open && <McpSettings onClose={() => useMcp.setState({ open: false })} />}
-      {sync.open && <Sync status={sync.status} onStatus={(status) => useSync.setState({ status })} onClose={() => useSync.setState({ open: false })} />}
+      {sync.open && <Sync status={sync.status} begin={sync.begin} onStatus={(status) => useSync.setState({ status })} onClose={() => useSync.setState({ open: false, begin: false })} />}
+      {window.api.spaces && <SpaceQuestions />}
       {!web && <McpApproval />}
       <Tooltip />
       {/* Always present, so screen readers announce messages as they appear. */}

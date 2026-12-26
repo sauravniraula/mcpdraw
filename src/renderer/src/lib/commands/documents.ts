@@ -13,6 +13,7 @@ import { useWorkspace } from '../workspace'
 import { boardPicture, pageParts, REGION, type Region } from './board'
 import { atPage, cut, docOf, DOCUMENT, elementOf, IDS, PAGE, pageList, staying, textOf, type OnBoard } from './context'
 import { panels } from './files'
+import { workspaces } from './spaces'
 import { absolutePath, choice, command, flag, integer, list, object, READS, text, type Command } from './schema'
 
 const EXTENSION: Record<DocKind, string> = { canvas: 'board', markdown: 'md', html: 'html' }
@@ -130,10 +131,10 @@ const ELEMENT = text('Id of a markdown or html card, when the document is a boar
 const ABOUT = 'For a board, page is the one on screen; get_board lists them all. selection is what the person has selected on the board in front, which is what they mean by "this"; its ids work in read_elements and every other command. Call this first. Documents are boards (.board, a drawing canvas without edges), markdown (.md) or html (.html).'
 
 export const documentCommands: Command[] = [
-  command('get_status', 'Lists the open documents (tabs) with their ids, kind, path and unsaved state, the library (the folder the person keeps documents in), which panels show, the theme, and whether auto save is on. ' + ABOUT,
+  command('get_status', 'Lists the open documents (tabs) with their ids, kind, path and unsaved state, the library (the folder all workspaces are in), the workspaces with their folders (kind is local or cloud, and new files belong into the one that is open unless the person wants them elsewhere), which panels show, the theme, and whether auto save is on. ' + ABOUT,
     object({}), async () => {
-      const { web } = window.api, { docs, autoSave } = useDocs.getState()
-      return { documents: docs.map(summary), library: useWorkspace.getState().root, panels: panels(), theme: useTheme.getState().theme, ...(web ? { read_only: !canEdit(web.workspace.role) } : { auto_save: autoSave }), ...picked() }
+      const { web } = window.api, { docs, autoSave } = useDocs.getState(), { library, root } = useWorkspace.getState()
+      return { documents: docs.map(summary), library: library ?? root, ...(window.api.spaces ? { workspaces: await workspaces() } : {}), panels: panels(), theme: useTheme.getState().theme, ...(web ? { read_only: !canEdit(web.workspace.role) } : { auto_save: autoSave }), ...picked() }
     }, { ...READS, web: { description: 'Lists the documents that are open in the browser tab of the person with their ids, kind, path and unsaved state, the library (the workspace of the person; every path starts with its path), which panels show, and the theme. read_only is true when the person can only view the workspace. A document that has a path saves itself, and unsaved is true until its latest changes have arrived. ' + ABOUT } }),
 
   command<{ theme: Theme }>('set_theme', 'Sets the look of the interface. It does not change documents.',
