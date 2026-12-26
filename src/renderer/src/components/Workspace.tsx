@@ -31,6 +31,8 @@ interface MenuItem { label: string; run: () => unknown; disabled?: boolean; dang
 interface MenuState { x: number; y: number; items: (MenuItem | null)[] }
 interface Drag { entry: Entry; x: number; y: number; to: string | null; canvas: boolean }
 
+/** Whether the document in front is a board that may be changed. It can be one of another workspace. */
+const canvasOpen = () => { const d = activeDoc(); return d?.kind === 'canvas' && !d.board.get().readOnly }
 /** The open canvas, if there is one to drop on. */
 const canvasElement = () => document.querySelector('main > section:not([hidden]) .canvas')
 
@@ -184,7 +186,7 @@ export function Workspace({ onShare, onInvite }: { onShare?: (path: string) => v
   }, [edge])
 
   // On the web the library is a workspace of several people: it has no folder on this computer, and some only read it.
-  const { web } = window.api, changes = !web || canEdit(web.workspace.role), what = web ? 'Workspace' : 'Library'
+  const { web } = window.api, changes = !web || canEdit(space?.role ?? 'viewer'), what = web ? 'Workspace' : 'Library'
   if (collapsed) return null
   const title = space ? <SectionTitle name={space.name} what="files" folded={folded} onFold={(v) => foldSection('files', v)} /> : <h2 title={root?.path ?? APP_NAME} aria-label={root?.name ?? APP_NAME}><Mark /></h2>
   if (!root || error) return (
@@ -233,7 +235,7 @@ export function Workspace({ onShare, onInvite }: { onShare?: (path: string) => v
     const groups: MenuItem[][] = [
       [
         ...(e && e.kind !== 'folder' && e.kind !== 'other' ? [{ label: 'Open', run: () => activateRow(e) }, ...(onShare && changes ? [{ label: 'Share…', run: () => onShare(e.path) }] : [])] : []),
-        ...(e && EMBEDS.test(e.name) && e.kind !== 'folder' && activeDoc()?.kind === 'canvas' && changes ? [{ label: 'Add to canvas', run: () => addToCanvas(e) }] : []),
+        ...(e && EMBEDS.test(e.name) && e.kind !== 'folder' && canvasOpen() && changes ? [{ label: 'Add to canvas', run: () => addToCanvas(e) }] : []),
         ...((e && e.kind !== 'folder') || !changes ? [] : NEW.map(([kind, label]) => ({ label, run: () => startNew(kind, folderOf(e)) })))
       ],
       [
@@ -331,7 +333,7 @@ export function Workspace({ onShare, onInvite }: { onShare?: (path: string) => v
       </header>
       {space && !folded && <Moving s={space} />}
       {!folded && <div
-        className={`workspace-tree ${drag?.to === root.path ? 'is-drop-target' : ''}`} role="tree" aria-label={root.name} aria-busy={!dirs[root.path]} tabIndex={0} ref={tree}
+        className={`workspace-tree ${drag?.to === root.path ? 'is-drop-target' : ''}`} role="tree" aria-label={space?.name ?? root.name} aria-busy={!dirs[root.path]} tabIndex={0} ref={tree}
         // The empty part stands for the library itself, so what is made next goes there.
         onClick={(e) => { if (!dragged.current && !(e.target as Element).closest('[role=treeitem]')) select(null) }}
         aria-activedescendant={current >= 0 ? `workspace-row-${current}` : undefined}

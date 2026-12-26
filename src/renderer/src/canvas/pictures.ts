@@ -107,7 +107,8 @@ function movedAs(was: El[], now: El[]): Pt | null {
   return was.every((e, i) => movedBy(e, now[i], by)) ? by : null
 }
 
-export function createPictures(board: Board) {
+/** `space` is the workspace of the board. */
+export function createPictures(board: Board, space?: string) {
   /** Goes up when there is something new to show. */
   const store = create<{ version: number }>(() => ({ version: 0 }))
   /** While pictures stand in: the frames whose elements are there, those shown as pictures, and the part of the board drawn last. */
@@ -225,8 +226,8 @@ export function createPictures(board: Board) {
   }
 
   async function make({ unit, scale }: { unit: Unit; scale: number }) {
-    const { svg, box } = await boardPicture(unit.els, 'transparent', undefined, undefined, masksOf(elements, groups))
-    const data = await window.api.svgToPng(svg, scale), url = URL.createObjectURL(new Blob([data.slice()], { type: 'image/png' })), img = new Image()
+    const { svg, box } = await boardPicture(unit.els, 'transparent', undefined, undefined, masksOf(elements, groups), space)
+    const data = await window.api.svgToPng(svg, scale, space), url = URL.createObjectURL(new Blob([data.slice()], { type: 'image/png' })), img = new Image()
     img.src = url
     try { await img.decode() } catch (e) { URL.revokeObjectURL(url); throw e }
     // It may have changed meanwhile, or the board may be gone.

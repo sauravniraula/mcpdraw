@@ -10,12 +10,15 @@ import { weightsOf } from '../canvas/text'
  */
 interface Fonts {
   system: string[]
+  /** On the web, those of every workspace that is in use. `fontsIn` picks those of one. */
   added: AddedFont[]
   google: GoogleFont[] | null
   /** Goes up when fonts came or went, so that text is drawn again. */
   version: number
 }
 export const useFonts = create<Fonts>(() => ({ system: [], added: [], google: null, version: 0 }))
+/** The added fonts that a document can use: those of its own workspace. */
+export const fontsIn = (added: AddedFont[], space?: string | null) => added.filter((a) => !a.space || a.space === space)
 
 const loaded = new Map<string, { win: Window; face: FontFace }[]>()
 const keyOf = (family: string, f: AddedFont['faces'][number]) => [family, f.file, f.from, f.to, f.italic].join('|')
@@ -55,14 +58,15 @@ export function loadFonts(): Promise<void> {
 /** Resolves once every added font can be used, which exports have to wait for. */
 export const fontsReady = (): Promise<void> => work
 
-export async function addGoogleFont(family: string): Promise<string> {
-  const name = await window.api.fontGoogle(family)
+/** `space` is the workspace that gets it. */
+export async function addGoogleFont(family: string, space?: string): Promise<string> {
+  const name = await window.api.fontGoogle(family, space)
   await loadFonts()
   return name
 }
 /** Asks for files. Returns the families that were added, none when the dialog was cancelled. */
-export async function importFonts(): Promise<string[]> {
-  const names = await window.api.fontImport()
+export async function importFonts(space?: string): Promise<string[]> {
+  const names = await window.api.fontImport(space)
   if (names.length) await loadFonts()
   return names
 }
@@ -71,8 +75,8 @@ export async function addFontFile(path: string): Promise<string[]> {
   await loadFonts()
   return names
 }
-export async function removeFont(family: string): Promise<void> {
-  await window.api.fontRemove(family)
+export async function removeFont(family: string, space?: string): Promise<void> {
+  await window.api.fontRemove(family, space)
   await loadFonts()
 }
 let asking: Promise<GoogleFont[]> | null = null
@@ -84,10 +88,10 @@ export function googleFonts(): Promise<GoogleFont[]> {
 }
 
 const find = (names: string[], name: string) => names.find((n) => n.toLowerCase() === name.toLowerCase())
-/** The exact name of a font that can be used here, or none. */
-export function knownFont(name: string): string | undefined {
+/** The exact name of a font that can be used in a workspace, or none. */
+export function knownFont(name: string, space?: string | null): string | undefined {
   const { system, added } = useFonts.getState()
-  return find(added.map((a) => a.family), name) ?? find(system, name)
+  return find(fontsIn(added, space).map((a) => a.family), name) ?? find(system, name)
 }
 
 /** The font a browser takes for a weight when the family has several, by the rules of CSS: near 400 a lighter one first, above it a heavier one. */
@@ -102,7 +106,7 @@ export function faceFor<F extends { from: number; to: number }>(faces: F[], weig
 }
 
 /** Style rules that carry the added fonts of these elements inside an exported file, since other computers lack them. */
-export async function embeddedFonts(els: El[], base64: (bytes: Uint8Array) => string): Promise<string> {
+export async function embeddedFonts(els: El[], base64: (bytes: Uint8Array) => string, space?: string): Promise<string> {
   const used = new Map<string, Set<number>>()
   for (const e of els) if ('text' in e && e.font && e.text.trim()) {
     const weights = used.get(e.font.toLowerCase()) ?? new Set()
@@ -110,7 +114,7 @@ export async function embeddedFonts(els: El[], base64: (bytes: Uint8Array) => st
     used.set(e.font.toLowerCase(), weights)
   }
   const rules: string[] = []
-  for (const a of useFonts.getState().added) {
+  for (const a of fontsIn(useFonts.getState().added, space)) {
     const weights = used.get(a.family.toLowerCase()), upright = a.faces.some((f) => !f.italic) ? a.faces.filter((f) => !f.italic) : a.faces
     if (!weights) continue
     // Without bold text, the bold file is left out. One weight can be spread over several files.

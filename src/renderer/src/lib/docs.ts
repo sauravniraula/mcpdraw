@@ -9,8 +9,9 @@ import { exportBoard, exportText } from './export'
 import { changed, isLive, join, leave, sent, useLive } from './live'
 import type { Splice } from './merge'
 import { loadRecent, noteRecent } from './recent'
+import { useSpaces } from './spaces'
 
-interface Common { id: string; name: string; path: string | null; dirty: boolean; /** What was on disk when this was opened or saved. */ version?: string }
+interface Common { id: string; name: string; path: string | null; dirty: boolean; /** What was on disk when this was opened or saved. */ version?: string; /** The workspace of a document without a file. That of the others is known by their path. */ space?: string }
 export interface TextDoc extends Common { kind: 'markdown' | 'html'; text: string; saved: string; /** Line ending of the file. `text` always uses \n, as the code editor does. */ eol: string; /** How others changed the text, and what it was before that. */ others?: { was: string; steps: Splice[][] } }
 export interface CanvasDoc extends Common { kind: 'canvas'; board: Board }
 export type Doc = TextDoc | CanvasDoc
@@ -22,8 +23,17 @@ const { getState: get, setState: set } = useDocs
 const patch = (id: string, p: Partial<TextDoc> | Partial<CanvasDoc>) =>
   set((s) => ({ docs: s.docs.map((d) => (d.id === id ? ({ ...d, ...p } as Doc) : d)) }))
 
+/** The workspace a document is in, whichever is open in the sidebar. */
+export const spaceOf = (d: Doc) => (d.path ? useSpaces.getState().of(d.path) : d.space ?? null)
+
+/** When each tab was in front last, by its id. */
+const fronts = new Map<string, number>()
+/** Of these documents the one that was in front last. */
+export const frontOf = (docs: Doc[]): Doc | undefined => docs.toSorted((a, b) => (fronts.get(b.id) ?? 0) - (fronts.get(a.id) ?? 0))[0]
+
 let anyDirty = false
 useDocs.subscribe((s, was) => {
+  if (s.active && s.active !== was.active) fronts.set(s.active, Math.max(0, ...fronts.values()) + 1)
   // A tab that is closed, or whose file is gone, leaves the room it was in.
   if (s.docs !== was.docs) for (const { id } of was.docs) if (isLive(id) && !s.docs.find((d) => d.id === id)?.path) leaveRoom(id)
   const now = s.docs.some((d) => d.dirty)
@@ -68,8 +78,8 @@ function leaveRoom(id: string) {
   if (d?.dirty && d.kind === 'canvas') d.board.markSaved({ ...d.board.snapshot(), colors: [...d.board.get().colors] })
 }
 
-function addDoc(kind: DocKind, name: string, path: string | null, content: string, version?: string, replaces?: string) {
-  const common = { id: `doc-${uid()}`, name, path, version, dirty: false }
+function addDoc(kind: DocKind, name: string, path: string | null, content: string, version?: string, replaces?: string, space?: string): string {
+  const common = { id: `doc-${uid()}`, name, path, version, space, dirty: false }
   let doc: Doc
   if (kind === 'canvas') {
     const board = createBoard(content)
@@ -85,15 +95,16 @@ function addDoc(kind: DocKind, name: string, path: string | null, content: strin
   }
   set((s) => ({ docs: replaces ? s.docs.map((d) => (d.id === replaces ? doc : d)) : [...s.docs, doc], active: doc.id }))
   joinRoom(doc.id)
+  return doc.id
 }
 
-/** A tab without a file. `createDoc` in workspace.ts makes one in the library. */
-export function newDoc(kind: DocKind) {
-  const names = new Set(get().docs.map((d) => d.name))
+/** A tab without a file. `createDoc` in workspace.ts makes one in the library. Returns its id. */
+export function newDoc(kind: DocKind, space = useSpaces.getState().open): string {
+  const names = new Set(get().docs.filter((d) => spaceOf(d) === space).map((d) => d.name))
   const stem = UNTITLED[kind]
   let name = stem
   for (let i = 2; names.has(name); i++) name = `${stem} ${i}`
-  addDoc(kind, name, null, STARTER[kind])
+  return addDoc(kind, name, null, STARTER[kind], undefined, undefined, space ?? undefined)
 }
 
 export function openFile(f: OpenedFile) {
@@ -167,7 +178,7 @@ async function rereadDoc(id: string) {
 /** The file or folder went to the trash. Tabs with unsaved edits stay open without a file, the others close. */
 export function detach(path: string) {
   set((s) => {
-    const docs = s.docs.filter((d) => d.dirty || !inside(d, path)).map((d) => (inside(d, path) ? { ...d, path: null } : d))
+    const docs = s.docs.filter((d) => d.dirty || !inside(d, path)).map((d) => (inside(d, path) ? { ...d, path: null, space: spaceOf(d) ?? undefined } : d))
     const i = s.docs.findIndex((d) => d.id === s.active)
     return { docs, active: docs.some((d) => d.id === s.active) ? s.active : (docs[Math.min(i, docs.length - 1)]?.id ?? null) }
   })
@@ -234,7 +245,7 @@ async function write(id: string, as: boolean, store: Api['save'], auto: boolean)
   const content = d.kind === 'canvas' ? d.board.serialize() : d.text.replaceAll('\n', d.eol)
   const taken = get().docs.flatMap((x) => (x.id !== id && x.path ? [x.path] : []))
   try {
-    const r = await store({ path: as ? null : d.path, name: d.name, kind: d.kind, content, version: d.version, taken, choose: as, quiet: auto })
+    const r = await store({ path: as ? null : d.path, name: d.name, kind: d.kind, content, version: d.version, taken, choose: as, quiet: auto, space: spaceOf(d) ?? undefined })
     if (!r) return false
     // A copy is another file, with a room of its own.
     leave(id)
@@ -305,12 +316,13 @@ export async function exportDoc(format: ExportFormat) {
   try {
     const name = kindFromName(d.name) ? d.name.replace(/\.[^.]+$/, '') : d.name
     let data: Uint8Array | string
+    const space = spaceOf(d) ?? undefined
     if (d.kind === 'canvas') {
       const { elements, groups, background, selection } = d.board.get()
       // A selected frame brings what is inside it.
       const chosen = withFrameContents(elements, selection)
-      data = await exportBoard(format, selection.length ? elements.filter((e) => chosen.has(e.id)) : elements, background, name, masksOf(elements, groups))
-    } else data = await exportText(format, d.kind, d.text, d.path, d.path ? await window.api.setPreview(`${d.id}-md`, '', d.path) : null, name)
+      data = await exportBoard(format, selection.length ? elements.filter((e) => chosen.has(e.id)) : elements, background, name, masksOf(elements, groups), space)
+    } else data = await exportText(format, d.kind, d.text, d.path, d.path ? await window.api.setPreview(`${d.id}-md`, '', d.path) : null, name, space)
     set({ busy: null })
     const path = await window.api.saveExport({ name, format, data })
     if (path) toast(`Exported to ${path}`)

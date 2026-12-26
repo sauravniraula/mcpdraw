@@ -20,7 +20,7 @@ test('an account is made in the browser, has a workspace, and a wrong password d
   await page.getByLabel('Email').fill(email)
   await page.getByLabel('Password').fill(PASSWORD)
   await page.getByRole('button', { name: 'Create account' }).click()
-  await page.getByRole('button', { name: /^Workspace: Ada/ }).click()
+  await page.getByRole('button', { name: 'Account: Ada' }).click()
   await page.getByRole('menuitem', { name: 'Sign out' }).click()
   await expect(page).toHaveURL(/\/sign-in/)
   await page.getByLabel('Email').fill(email)
@@ -29,7 +29,7 @@ test('an account is made in the browser, has a workspace, and a wrong password d
   await expect(page.getByRole('alert')).toBeVisible()
   await page.getByLabel('Password').fill(PASSWORD)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  await expect(page.getByRole('button', { name: /^Workspace: Ada/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Account: Ada' })).toBeVisible()
   await context.close()
 })
 

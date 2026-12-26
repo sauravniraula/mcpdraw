@@ -61,4 +61,4 @@ dialog.popover::backdrop { background: none; }
 .popover .dialog-head + .dialog-body > .part:first-child { padding-top: 2px; }
 /* What changes on screen is plain to see. This is for who can't. */
 .share-done { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-@media (max-width: 480px) { dialog.popover { margin: auto; } .dialog.popover { width: 100%; } }
+@media (max-width: 480px) { dialog.popover { margin: auto !important; } .dialog.popover { width: 100%; } }

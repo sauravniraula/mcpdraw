@@ -27,7 +27,11 @@
   /* With a document open its buttons need the room. The apps are in the account as well, so only one at work shows. */
   .app[data-platform='web'] .tabs:has([role='tablist']) :is(.panel-toggle, .menu > button:not(.button)) { min-width: 36px; width: 36px; }
   .app[data-platform='web'] .tabs:has([role='tablist']) .mcp-button[data-state='off'] { display: none; }
+  .app[data-platform='web'] .tabs:has([role='tablist']) :is(.panel-toggle:not([aria-label$='sidebar']), .menu:has(> [aria-label='New document'], > [aria-label='Theme'])) { display: none; }
   .app[data-platform='web'] .tabs .drag { flex-basis: 0; }
+  .app[data-platform='web'] .tabs [role^='menuitem'] { height: 44px; }
+  /* Without their words, so that the name of the document has room. */
+  .app[data-platform='web'] .tabs :is(.share-button, .menu > .button) { gap: 0; width: 36px; padding: 0; margin-left: 2px; font-size: 0; }
   .app[data-platform='web'] .tabs .button .caret { display: none; }
 }
 

@@ -2,9 +2,10 @@ import { Eye, Link, Lock, Share2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { create } from 'zustand'
-import { canEdit, type CloudFile, type Share } from '../../../shared/cloud'
+import type { CloudFile, Share } from '../../../shared/cloud'
 import { Dialog, when } from '../components/Dialog'
 import { toast } from '../lib/docs'
+import { mayEditIn, useSpaces } from '../lib/spaces'
 import { fileAt } from './api'
 import { CopyButton, Field, useAction, useLoad } from './forms'
 import { call } from './http'
@@ -39,7 +40,7 @@ function ShareDialog({ file, right, onClose }: { file: CloudFile; /** Below the 
         {!share && <p>Make a link that anyone can open, without an account.</p>}
         <ul className="points">
           <li><Eye /><span>They see the whole {board ? 'board, with all of its pages,' : 'document, the pictures and other files it uses,'} and what changes in it later.</span></li>
-          <li><Lock /><span>They can’t edit it, and see nothing else in {window.api.web!.workspace.name}.</span></li>
+          <li><Lock /><span>They can’t edit it, and see nothing else in <bdi>{window.api.web!.at(file.workspace)?.workspace.name ?? 'the workspace'}</bdi>.</span></li>
         </ul>
         {!share && <button type="button" className="primary" aria-disabled={busy} onClick={() => { if (!busy) create() }}><Link size={14} />{busy ? 'Creating…' : 'Create link'}</button>}
       </div>}
@@ -54,15 +55,14 @@ function ShareDialog({ file, right, onClose }: { file: CloudFile; /** Below the 
 
 /** Ids of the documents that have a link. */
 const useShared = create<{ files: string[] }>(() => ({ files: [] }))
-const look = async () => { if (may()) try { useShared.setState({ files: (await call<Share[]>(`/w/${window.api.web!.workspace.id}/shares`)).map((s) => s.file) }) } catch { /* The button then only says less. */ } }
-
-const may = () => !!window.api.web && canEdit(window.api.web.workspace.role)
+/** Asks for the links of the workspace that a document is in, which need not be the chosen one. */
+const look = async (space: string | null) => { if (space && mayEditIn(space)) try { useShared.setState({ files: (await call<Share[]>(`/w/${space}/shares`)).map((s) => s.file) }) } catch { /* The button then only says less. */ } }
 
 /** The button in the bar for the open document. Nothing for a file without a path, or for viewers. */
 export function ShareButton({ path }: { path: string | null }) {
-  const id = path && fileAt(path)?.id, shared = useShared((s) => s.files.includes(id ?? ''))
-  useEffect(() => { void look() }, [path])
-  if (!path || !may()) return null
+  const id = path && fileAt(path)?.id, shared = useShared((s) => s.files.includes(id ?? '')), space = useSpaces((s) => (path ? s.of(path) : null)), may = useSpaces(() => mayEditIn(space))
+  useEffect(() => { void look(space) }, [path, space, may])
+  if (!path || !may) return null
   // That a document is out there is worth seeing before it is opened to more people.
   return <button type="button" className="button share-button" aria-haspopup="dialog" title={shared ? 'Anyone with the link can view this' : 'Share this document'} onClick={(e) => openShare(path, innerWidth - e.currentTarget.getBoundingClientRect().right)}>{shared ? <Link size={15} /> : <Share2 size={15} />}{shared ? 'Shared' : 'Share'}</button>
 }
@@ -70,14 +70,14 @@ export function ShareButton({ path }: { path: string | null }) {
 let root: Root | null = null
 /** Opens the dialog for a document, from the menu of the sidebar as well. */
 export function openShare(path: string, right?: number): void {
-  if (!may()) return
+  if (!mayEditIn(useSpaces.getState().of(path))) return
   const file = fileAt(path), before = document.activeElement
   if (!file) return toast('This document no longer exists, so it can’t be shared.', true)
   // A root of its own, because the sidebar can ask for it while no document is open.
   root ??= createRoot(document.body.appendChild(document.createElement('div')))
   root.render(<ShareDialog key={file.id} file={file} right={right} onClose={() => {
     root!.render(null)
-    void look()
+    void look(file.workspace)
     if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true })
   }} />)
 }

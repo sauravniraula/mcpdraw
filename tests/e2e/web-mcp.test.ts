@@ -27,15 +27,23 @@ const app = (more: Partial<McpApp> = {}): McpApp => ({ id: 'a1', name: 'Claude C
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any
-interface Tab { ws: WebSocketRoute; hello: Extract<FromTab, { type: 'hello' }>; fronts: number; open: boolean }
+interface Tab { workspace: string; ws: WebSocketRoute; hello: Extract<FromTab, { type: 'hello' }>; fronts: number; open: boolean }
 
 class Cloud {
   role: Role = 'owner'
+  /** The second workspace, of the same person. Null when they are not in it. */
+  second: { name: string; role: Role } | null = { name: 'Client work', role: 'viewer' }
+  /** Whether rooms can't be joined, and those that were are left. */
+  away = false
+  cut() { this.away = true; for (const ws of this.joined.keys()) void ws.close({ code: 1012 }); this.joined.clear() }
+  /** Requests of the workspace that do not get an answer. */
+  dead: string | null = null
   apps: McpApp[] = [app()]
   readonly files = new Map<string, CloudFile>()
   private readonly content = new Map<string, Buffer>()
   private readonly rooms = new Map<string, Y.Doc>()
-  private readonly joined = new Set<WebSocketRoute>()
+  private readonly joined = new Map<WebSocketRoute, string>()
+  roleIn = (workspace: string) => (workspace === 'w1' ? this.role : this.second?.role)
   /** Everything that changes something, as method and path. */
   readonly changes: string[] = []
   readonly tabs: Tab[] = []
@@ -45,9 +53,9 @@ class Cloud {
   private readonly waiting = new Map<string, (r: Extract<FromTab, { type: 'reply' }>) => void>()
   constructor(readonly context: BrowserContext, readonly url: string) {}
 
-  put(name: string, data: string | Buffer | null, parent: string | null = null, id = `f${this.files.size + 1}`): CloudFile {
+  put(name: string, data: string | Buffer | null, parent: string | null = null, id = `f${this.files.size + 1}`, workspace = this.files.get(id)?.workspace ?? 'w1'): CloudFile {
     const bytes = data === null ? null : Buffer.from(data as string)
-    const f: CloudFile = { id, workspace: 'w1', parent, name, kind: bytes ? kindFromName(name) ?? 'other' : 'folder', size: bytes?.length ?? 0, version: bytes && createHash('sha256').update(bytes).digest('hex'), seq: ++this.seq, updated: Date.now(), updatedBy: 'u1', deleted: false }
+    const f: CloudFile = { id, workspace, parent, name, kind: bytes ? kindFromName(name) ?? 'other' : 'folder', size: bytes?.length ?? 0, version: bytes && createHash('sha256').update(bytes).digest('hex'), seq: ++this.seq, updated: Date.now(), updatedBy: 'u1', deleted: false }
     this.files.set(id, f)
     if (bytes) this.content.set(id, bytes)
     return f
@@ -60,12 +68,14 @@ class Cloud {
   }
   at(path: string): CloudFile | undefined {
     let found: CloudFile | undefined
-    for (const name of path.split('/').slice(2)) found = [...this.files.values()].find((f) => !f.deleted && f.parent === (found?.id ?? null) && f.name === name)
+    const workspace = path.startsWith('/Studio/') ? 'w1' : 'w2'
+    for (const name of path.split('/').slice(2)) found = [...this.files.values()].find((f) => !f.deleted && f.workspace === workspace && f.parent === (found?.id ?? null) && f.name === name)
     return found
   }
   text = (path: string) => this.read(this.at(path)!).toString()
 
   private room(ws: WebSocketRoute, f: CloudFile) {
+    if (this.away) return void ws.close({ code: 1012 })
     let doc = this.rooms.get(f.id)
     if (!doc) { this.rooms.set(f.id, (doc = new Y.Doc())); fillDoc(doc, f.kind as LiveKind, this.content.get(f.id)!.toString()) }
     const message = (write: (e: encoding.Encoder) => void) => { const e = encoding.createEncoder(); encoding.writeVarUint(e, MESSAGE.sync); write(e); ws.send(Buffer.from(encoding.toUint8Array(e))) }
@@ -76,23 +86,25 @@ class Cloud {
       if (typeof data === 'string') return ws.send('pong')
       const d = decoding.createDecoder(new Uint8Array(data)), answer = encoding.createEncoder()
       if (decoding.readVarUint(d) !== MESSAGE.sync) return
-      if (this.role === 'viewer' && data[1] === messageYjsUpdate) throw new Error('A viewer sent a change')
+      if (this.roleIn(f.workspace) === 'viewer' && data[1] === messageYjsUpdate) throw new Error('A viewer sent a change')
       encoding.writeVarUint(answer, MESSAGE.sync)
       readSyncMessage(d, answer, doc, ws)
       if (encoding.length(answer) > 1) ws.send(Buffer.from(encoding.toUint8Array(answer)))
     })
-    this.joined.add(ws)
-    this.access(ws)
+    this.joined.set(ws, f.workspace)
+    this.access(ws, f.workspace)
     message((e) => writeSyncStep1(e, doc))
   }
-  private access = (ws: WebSocketRoute) => ws.send(Buffer.concat([Buffer.from([MESSAGE.note]), Buffer.from(JSON.stringify({ type: 'access', canEdit: this.role !== 'viewer' }))]))
+  private access = (ws: WebSocketRoute, workspace: string) => ws.send(Buffer.concat([Buffer.from([MESSAGE.note]), Buffer.from(JSON.stringify({ type: 'access', canEdit: this.roleIn(workspace) !== 'viewer' }))]))
   /** Someone gets another role while documents are open. */
-  become(role: Role) { this.role = role; this.joined.forEach(this.access) }
+  become(role: Role) { this.role = role; this.joined.forEach((w, ws) => this.access(ws, w)) }
+  /** The person is taken out of the second workspace. */
+  remove() { this.second = null; for (const [ws, w] of this.joined) if (w === 'w2') { this.joined.delete(ws); void ws.close({ code: 4403 }) } }
 
   async start() {
     await this.context.routeWebSocket(/\/files\/\w+\/live$/, (ws) => this.room(ws, this.files.get(/files\/(\w+)\/live$/.exec(ws.url())![1])!))
-    await this.context.routeWebSocket(/\/w\/w1\/mcp$/, (ws) => {
-      const tab: Tab = { ws, hello: null as never, fronts: 0, open: true }
+    await this.context.routeWebSocket(/\/w\/w\d\/mcp$/, (ws) => {
+      const tab: Tab = { workspace: /w\/(w\d)\/mcp/.exec(ws.url())![1], ws, hello: null as never, fronts: 0, open: true }
       ws.onClose(() => { tab.open = false })
       ws.onMessage((data) => {
         if (data === 'ping') return ws.send('pong')
@@ -107,24 +119,28 @@ class Cloud {
       const json = (value: unknown, status = 200) => route.fulfill({ status, json: value })
       const fail = (code: string, status: number, message = code, file?: CloudFile) => json({ error: { code, message }, file }, status)
       const body = () => req.postDataBuffer() ?? Buffer.alloc(0)
+      const workspace = /^\/w\/(w\d)\//.exec(path)?.[1]
+      if (workspace && workspace === this.dead) return fail('unavailable', 503, 'The server had a problem.')
+      if (workspace && !this.roleIn(workspace)) return fail('not-found', 404, 'This workspace does not exist, or you are not in it.')
       if (path === '/config') return json({ google: true, password: true, email: true })
-      if (path === '/me') return json({ user, workspaces: [{ id: 'w1', name: 'Studio', role: this.role }, { id: 'w2', name: 'Client work', role: 'viewer' }] })
+      if (path === '/me') return json({ user, workspaces: [{ id: 'w1', name: 'Studio', role: this.role }, ...(this.second ? [{ id: 'w2', ...this.second }] : [])] })
+      if (path === '/organization/update') { const { data, organizationId } = req.postDataJSON(); if (organizationId === 'w2') this.second!.name = data.name; return json({ id: organizationId }) }
       if (path === '/mcp/request') return json({ name: 'Claude Code', host: '127.0.0.1', local: true })
       if (path === '/mcp/decide') { const { workspace, access } = req.postDataJSON(); this.apps = [app({ workspace, access })]; return json({ to: 'http://127.0.0.1:5123/callback?code=abc' }) }
       if (path === '/mcp/apps') { this.asked++; return json(this.apps) }
       if (path.startsWith('/mcp/apps/')) { this.apps = this.apps.filter((a) => a.id !== path.split('/').at(-1)); return route.fulfill({ status: 204 }) }
-      if (path.endsWith('/changes')) { const since = Number(q.get('since')); return json({ files: [...this.files.values()].filter((f) => f.seq > since && (since || !f.deleted)), seq: this.seq, more: false }) }
+      if (path.endsWith('/changes')) { const since = Number(q.get('since')); return json({ files: [...this.files.values()].filter((f) => f.workspace === workspace && f.seq > since && (since || !f.deleted)), seq: this.seq, more: false }) }
       if (path.endsWith('/fonts') && method === 'GET') return json([])
       if (path.endsWith('/previews')) return json({ url: '/preview/token/' })
       if (path.endsWith('/render')) return route.fulfill({ body: PNG, contentType: 'image/png' })
-      if (method !== 'GET') { this.changes.push(`${method} ${path}`); if (this.role === 'viewer') return fail('forbidden', 403) }
-      const taken = (name: string, parent: string | null) => [...this.files.values()].some((f) => !f.deleted && f.parent === parent && f.name.toLowerCase() === name.toLowerCase())
-      if (path === '/w/w1/files') {
+      if (method !== 'GET') { this.changes.push(`${method} ${path}`); if (workspace && this.roleIn(workspace) === 'viewer') return fail('forbidden', 403) }
+      const taken = (name: string, parent: string | null) => [...this.files.values()].some((f) => !f.deleted && f.workspace === workspace && f.parent === parent && f.name.toLowerCase() === name.toLowerCase())
+      if (path === `/w/${workspace}/files`) {
         const name = q.get('name')!, parent = q.get('parent')
-        return taken(name, parent) ? fail('name-taken', 409, `“${name}” already exists here.`) : json(this.put(name, q.has('folder') ? null : body(), parent), 201)
+        return taken(name, parent) ? fail('name-taken', 409, `“${name}” already exists here.`) : json(this.put(name, q.has('folder') ? null : body(), parent, undefined, workspace), 201)
       }
-      const [, id, part, sha] = /^\/w\/w1\/files\/(\w+)(?:\/(\w+))?(?:\/(\w+))?$/.exec(path) ?? [], f = this.files.get(id)
-      if (!f || f.deleted) return fail('not-found', 404, 'This no longer exists.')
+      const [, id, part, sha] = /^\/w\/w\d\/files\/(\w+)(?:\/(\w+))?(?:\/(\w+))?$/.exec(path) ?? [], f = this.files.get(id)
+      if (!f || f.deleted || f.workspace !== workspace) return fail('not-found', 404, 'This no longer exists.')
       if (part === 'blobs') return sha ? route.fulfill({ status: 204 }) : fail('not-found', 404)
       if (part && method === 'GET') { const data = this.read(f); return route.fulfill({ body: data, headers: { etag: `"${this.files.get(id)!.version}"` } }) }
       if (part) return req.headers()['if-match'] === `"${f.version}"` ? json(this.put(f.name, body(), f.parent, id)) : fail('conflict', 412, 'conflict', f)
@@ -135,7 +151,7 @@ class Cloud {
   }
 
   /** The tab that calls go to: the one that was in front last is not told apart here, the newest is taken. */
-  get tab(): Tab { return this.tabs.filter((t) => t.open).at(-1)! }
+  get tab(): Tab { return this.tabs.filter((t) => t.open && t.workspace === 'w1').at(-1)! }
   /** Calls a tool as an app does. Fails with what the app is told. */
   async call(name: string, args: object = {}): Promise<Any> {
     expect(TOOLS.map((t) => t.name)).toContain(name)
@@ -332,16 +348,214 @@ test('allowing an app in one tab connects the other, and disconnecting it there 
   const asks = await context.newPage()
   await context.route('http://127.0.0.1:5123/**', (route) => route.fulfill({ body: 'You can close this page.' }))
   await asks.goto(`${cloud.url}/connect?client_id=c&redirect_uri=${encodeURIComponent('http://127.0.0.1:5123/callback')}`)
-  await asks.getByRole('button', { name: 'Allow' }).click()
+  await asks.getByRole('button', { name: 'Allow', exact: true }).click()
   await expect(asks.getByText('You can close this page.')).toBeVisible()
   await expect.poll(() => cloud.tabs.length).toBe(1)
   await cloud.call('create_document', { kind: 'markdown', path: '/Studio/Plan.md' })
   await expect(page.getByRole('tab', { name: 'Plan.md' })).toBeVisible()
 
-  await page.getByRole('button', { name: 'Workspace: Studio' }).click()
-  await page.getByRole('menuitem', { name: 'Account…' }).click()
-  const apps = page.getByRole('region', { name: 'AI apps' })
-  await apps.getByRole('button', { name: 'Disconnect Claude Code' }).click()
-  await apps.getByRole('button', { name: 'Disconnect now' }).click()
+  await page.getByRole('button', { name: 'AI apps: Claude Code is working in Studio' }).click()
+  await expect(page.getByRole('dialog', { name: 'AI apps' })).toContainText('Working now, reads and changes')
+  await page.getByRole('button', { name: 'All connected apps…' }).click()
+  await page.getByRole('region', { name: 'Connected AI apps' }).getByRole('button', { name: 'Disconnect Claude Code from Studio' }).click()
   await expect.poll(() => cloud.tabs[0].open).toBe(false)
+})
+
+const tab = (page: Page, name: string) => page.getByRole('tab', { name })
+const choose = (page: Page, name: string) => page.getByRole('option', { name: new RegExp(`^${name}`) }).click()
+const files = (page: Page) => page.getByRole('tree').getByRole('treeitem')
+const at = (page: Page) => new URL(page.url()).pathname
+/** A mark that only a page has that was not loaded again. */
+const mark = (page: Page) => page.evaluate(() => { (window as { same?: boolean }).same = true })
+const same = (page: Page) => page.evaluate(() => (window as { same?: boolean }).same === true)
+
+test('another workspace is chosen without loading the page, and the tabs stay what they are', async ({ cloud, page }) => {
+  cloud.apps = []
+  cloud.put('Plan.md', '# Plan')
+  cloud.put('Brief.md', '# Brief', null, 'b1', 'w2')
+  await page.goto(`${cloud.url}/w/w1`)
+  await files(page).filter({ hasText: 'Plan.md' }).click()
+  await mark(page)
+  await page.locator('.cm-content').click()
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.type(' typed')
+  // In the middle of it: nothing asks, and nothing is lost.
+  await choose(page, 'Client work')
+  await expect(files(page)).toHaveText(['Brief.md'])
+  await expect(page.getByRole('button', { name: 'Client work', exact: true })).toBeVisible()
+  await expect(tab(page, 'Plan.md')).toHaveAttribute('title', 'Plan.md, in Studio')
+  await expect.poll(() => cloud.text('/Studio/Plan.md')).toBe('# Plan typed')
+  expect(at(page)).toBe('/w/w1/f/f1')
+  await page.locator('.cm-content').click()
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.type(' more')
+  await expect.poll(() => cloud.text('/Studio/Plan.md')).toBe('# Plan typed more')
+
+  // What is only read there is only read, beside a tab that can be edited.
+  await files(page).filter({ hasText: 'Brief.md' }).click()
+  await expect(page.getByText('View only')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'New document' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Share' })).toHaveCount(0)
+  expect(at(page)).toBe('/w/w2/f/b1')
+  await expect(page).toHaveTitle('Brief.md')
+  await tab(page, 'Plan.md').click()
+  await expect(page.getByText('View only')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Share' })).toBeVisible()
+  // Coming to a tab leaves the sidebar alone.
+  await expect(files(page)).toHaveText(['Brief.md'])
+
+  await tab(page, 'Brief.md').click()
+  await page.goBack()
+  await expect(files(page)).toHaveText(['Plan.md'])
+  await expect(tab(page, 'Plan.md')).toHaveAttribute('aria-selected', 'true')
+  await expect.poll(() => at(page)).toBe('/w/w1/f/f1')
+  await page.goForward()
+  await expect(files(page)).toHaveText(['Brief.md'])
+  expect(await same(page)).toBe(true)
+  for (const name of ['Plan.md', 'Brief.md']) await page.getByRole('button', { name: `Close ${name}` }).click()
+  await expect.poll(() => at(page)).toBe('/w/w2')
+  await expect(page).toHaveTitle('Client work – Openpleat')
+  // The page that is loaded again begins where it was.
+  await page.reload()
+  await expect(files(page)).toHaveText(['Brief.md'])
+})
+
+test('two workspaces of one name stay apart, and a new name changes no tab', async ({ cloud, page }) => {
+  cloud.apps = []
+  cloud.second = { name: 'Studio', role: 'owner' }
+  cloud.put('Plan.md', 'first')
+  cloud.put('Plan.md', 'second', null, 'b1', 'w2')
+  await page.goto(`${cloud.url}/w/w2/f/b1`)
+  await expect(page.locator('.cm-content')).toHaveText('second')
+  await page.getByRole('option', { name: 'Studio' }).first().click()
+  await files(page).filter({ hasText: 'Plan.md' }).click()
+  await expect(page.getByRole('tab')).toHaveCount(2)
+  await expect(page.locator('section:not([hidden]) .cm-content')).toHaveText('first')
+  await page.locator('section:not([hidden]) .cm-content').click()
+  await page.keyboard.type('the ')
+  await expect.poll(() => cloud.text('/Studio/Plan.md')).toContain('the ')
+  expect(cloud.read(cloud.files.get('b1')!).toString()).toBe('second')
+  await page.getByRole('option', { name: 'Studio' }).last().dblclick()
+  await page.getByLabel('Workspace name').fill('Harbour')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('option', { name: 'Harbour' })).toBeVisible()
+  await expect(page.getByRole('tab').filter({ hasText: 'Studio' })).toHaveCount(1)
+  await page.getByRole('tab').first().click()
+  await page.locator('section:not([hidden]) .cm-content').click()
+  await page.keyboard.type('x')
+  await expect.poll(() => cloud.read(cloud.files.get('b1')!).toString()).toContain('x')
+})
+
+test('someone who is taken out of a workspace keeps what was not saved', async ({ cloud, page }) => {
+  cloud.apps = []
+  cloud.second = { name: 'Client work', role: 'member' }
+  cloud.put('Plan.md', '# Plan')
+  cloud.put('Brief.md', '# Brief', null, 'b1', 'w2')
+  cloud.put('Notes.md', '# Notes', null, 'b2', 'w2')
+  await page.goto(`${cloud.url}/w/w2/f/b1`)
+  await files(page).filter({ hasText: 'Notes.md' }).click()
+  await expect(page.getByRole('tab')).toHaveCount(2)
+  await expect.poll(() => page.locator('.live-state').getAttribute('data-state')).toBe('live')
+  await mark(page)
+  // Typed while there is no connection, and before anyone here knows.
+  cloud.cut()
+  await expect(page.getByText('Offline')).toBeVisible()
+  await page.locator('section:not([hidden]) .cm-content').click()
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.type(' precious')
+  await expect(page.getByLabel('Unsaved changes')).toHaveCount(1)
+  cloud.remove()
+  await page.evaluate(() => window.dispatchEvent(new Event('openpleat:workspaces')))
+  await expect(page.getByText('You are no longer in “Client work”.')).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('option')).toHaveText(['Studio'])
+  await expect(files(page)).toHaveText(['Plan.md'])
+  // What was saved is closed, and the rest waits for a place that can be written.
+  await expect(tab(page, 'Brief.md')).toHaveCount(0)
+  await expect(page.getByLabel('Unsaved changes')).toHaveCount(1)
+  await expect(page.locator('.cm-content')).toHaveText('# Notes precious')
+  expect(await same(page)).toBe(true)
+  cloud.away = false
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect.poll(() => cloud.at('/Studio/Notes.md') && cloud.text('/Studio/Notes.md')).toBe('# Notes precious')
+  await expect(page.getByLabel('Unsaved changes')).toHaveCount(0)
+})
+
+test('a server that is away while another workspace is chosen says so, and the tabs go on', async ({ cloud, page }) => {
+  cloud.apps = []
+  cloud.dead = 'w2'
+  cloud.put('Plan.md', '# Plan')
+  cloud.put('Brief.md', '# Brief', null, 'b1', 'w2')
+  await page.goto(`${cloud.url}/w/w1/f/f1`)
+  await expect(page.locator('.cm-content')).toHaveText('# Plan')
+  await choose(page, 'Client work')
+  await expect(page.getByText('This workspace can’t be shown')).toBeVisible()
+  await expect(files(page)).toHaveCount(0)
+  await page.locator('.cm-content').click()
+  await page.keyboard.type('x')
+  await expect.poll(() => cloud.text('/Studio/Plan.md')).toContain('x')
+  cloud.dead = null
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(files(page)).toHaveText(['Brief.md'])
+  // Going to and fro quickly ends where the last click went.
+  for (const name of ['Studio', 'Client work', 'Studio']) await choose(page, name)
+  await expect(files(page)).toHaveText(['Plan.md'])
+})
+
+test('an app of one workspace works there while the person is in another', async ({ cloud, page }) => {
+  cloud.second = { name: 'Secret lab', role: 'owner' }
+  cloud.put('Plan.md', '# Plan')
+  cloud.put('Secret.md', '# Secret', null, 'b1', 'w2')
+  await cloud.open(page)
+  // With nothing open of the workspace the tab does not serve it any more.
+  await choose(page, 'Secret lab')
+  await expect.poll(() => cloud.tabs[0].open).toBe(false)
+  await choose(page, 'Studio')
+  await expect.poll(() => cloud.tabs.length).toBe(2)
+  await cloud.call('open_document', { path: '/Studio/Plan.md' })
+  await choose(page, 'Secret lab')
+  await files(page).filter({ hasText: 'Secret.md' }).click()
+  await expect(page.getByRole('tab')).toHaveCount(2)
+  expect(cloud.tab.open).toBe(true)
+  await expect(page.getByRole('button', { name: 'AI apps: No AI app is working in Secret lab' })).toBeVisible()
+
+  const status = await cloud.call('get_status')
+  expect(status).toMatchObject({ library: { path: '/Studio', name: 'Studio' }, documents: [{ name: 'Plan.md', active: true }] })
+  expect(JSON.stringify(status)).not.toMatch(/secret/i)
+  expect(await cloud.call('read_text')).toMatchObject({ text: '# Plan' })
+  await cloud.call('edit_text', { text: '# New' })
+  await cloud.call('save_document')
+  expect([cloud.text('/Studio/Plan.md'), cloud.read(cloud.files.get('b1')!).toString()]).toEqual(['# New', '# Secret'])
+  for (const [name, args] of [['open_document', { path: '/Secret lab/Secret.md' }], ['list_folder', { path: '/Secret lab' }], ['change_files', { action: 'move', path: '/Studio/Plan.md', to: '/Secret lab' }], ['save_document', { path: '/Secret lab/x.md' }]] as const)
+    await expect(cloud.call(name, args), name).rejects.toThrow('is not in this workspace, where every path starts with “/Studio”.')
+  const id = await page.getByRole('tab', { name: 'Secret.md' }).getAttribute('id')
+  await expect(cloud.call('close_document', { document: id!.slice(4), unsaved: 'discard' })).rejects.toThrow('no open document has the id')
+
+  // What it opens comes to the front, and the sidebar stays with the person.
+  await cloud.call('create_document', { kind: 'board', path: '/Studio/Map.board' })
+  await expect(tab(page, 'Map.board')).toHaveAttribute('title', 'Map.board, in Studio')
+  await expect(files(page)).toHaveText(['Secret.md'])
+  await expect(page.getByRole('button', { name: 'Secret lab', exact: true })).toBeVisible()
+  await choose(page, 'Studio')
+  await expect(files(page)).toHaveText(['Map.board', 'Plan.md'])
+  await expect(page.getByRole('button', { name: 'AI apps: Claude Code is working in Studio' })).toBeVisible()
+})
+
+test('on a phone the bar keeps what is needed, and an open document covers the files', async ({ cloud, page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  cloud.put('Map.board', '')
+  await cloud.open(page)
+  const fits = async (name: string | RegExp, role: 'button' | 'dialog' = 'button') => { const box = (await page.getByRole(role, { name }).boundingBox())!; expect([box.x >= 0, box.x + box.width <= 390], String(name)).toEqual([true, true]) }
+  await page.getByRole('button', { name: /^AI apps:/ }).click()
+  await fits('AI apps', 'dialog')
+  await page.keyboard.press('Escape')
+  await files(page).filter({ hasText: 'Map.board' }).click()
+  await expect(page.getByRole('tree', { name: 'Studio' })).toBeHidden()
+  await expect(tab(page, 'Map.board')).toBeVisible()
+  for (const name of [/^Account:/, 'Show sidebar', 'Share', 'Export']) await fits(name)
+  await expect(page.getByRole('button', { name: /^AI apps:|^Theme|^New document/ })).toHaveCount(0)
+  await cloud.call('get_status')
+  await fits('AI apps: Claude Code is working in Studio')
+  await fits('Export')
+  await page.getByRole('button', { name: 'Show sidebar' }).click()
+  await expect(page.getByRole('tree', { name: 'Studio' })).toBeVisible()
 })

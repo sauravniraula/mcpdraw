@@ -15,7 +15,7 @@ function setUp(first: SyncStatus | null) {
   vi.stubGlobal('window', { api: sync ? { sync } : {} })
   return { sync: sync!, off, tell: (s: SyncStatus) => tell(s) }
 }
-const call = (name: string, args: object = {}) => syncCommands.find((c) => c.name === name)!.run(args as never) as Promise<Record<string, unknown>>
+const call = (name: string, args: object = {}) => syncCommands.find((c) => c.name === name)!.run(args as never, {} as never) as Promise<Record<string, unknown>>
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 describe('the sync tools', () => {

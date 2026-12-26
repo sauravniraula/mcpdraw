@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { kindFromName } from '../../../shared/api'
@@ -9,6 +9,7 @@ import { openFile, toast } from '../lib/docs'
 import { pointAt } from '../lib/live'
 import { merged } from '../lib/merge'
 import { copyForAi } from '../lib/selection'
+import { InSpace } from '../lib/spaces'
 import { withFrameContents, type Board, type BoardState, type Camera, type Editing } from './board'
 import { bendPoint, bendTo, bounds, boxFromPoints, center, containsPt, corners, distToSegment, hit, intersects, lineWith, nearestAnchor, oddAnchors, onLine, outlines, resizeBox, resizeRotated, rotate, scaleInto, translate, union, withRoute, type Handle } from './geometry'
 import { ContextMenu, isMenuKey, shortcut, type MenuSpot } from './ContextMenu'
@@ -957,7 +958,7 @@ export const CanvasView = memo(function CanvasView({ board, active }: { board: B
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [board])
 
-  const [pictures] = useState(() => createPictures(board)), made = useStore(pictures.store, (s) => s.version), look = useStore(board.store, (s) => lookAt(s.camera.z))
+  const inSpace = useContext(InSpace) ?? undefined, [pictures] = useState(() => createPictures(board, inSpace)), made = useStore(pictures.store, (s) => s.version), look = useStore(board.store, (s) => lookAt(s.camera.z))
   useEffect(() => (active ? pictures.open() : undefined), [pictures, active])
   useEffect(() => pictures.clear, [pictures])
   // On a large board most elements are the same as in the last render, so their order and nodes are kept. `shift` is how far the scene is moved.

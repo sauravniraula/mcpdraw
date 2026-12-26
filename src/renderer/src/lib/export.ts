@@ -38,7 +38,7 @@ const safeColor = (c: string) => (CSS.supports('color', c) ? c : '#ffffff')
 const within = <T>(ms: number, work: Promise<T>) => Promise.race([work, new Promise<null>((r) => setTimeout(() => r(null), ms))])
 
 /** An image in Markdown as an embedded bitmap, so the exported file never points at anything outside itself. */
-async function imageData(img: HTMLImageElement, w: number, h: number): Promise<string> {
+async function imageData(img: HTMLImageElement, w: number, h: number, space?: string): Promise<string> {
   // Other formats, such as WebP and nested SVG, are not reliably supported inside SVG files.
   if (/^data:image\/(png|jpeg|gif)[;,]/i.test(img.src)) return img.src
   try {
@@ -52,7 +52,7 @@ async function imageData(img: HTMLImageElement, w: number, h: number): Promise<s
     }
   } catch { /* The server does not let pages read this image; the renderer below can still show it. */ }
   return pngUrl(await window.api.renderPng({
-    html: page('body{margin:0}img{display:block;width:100vw;height:100vh}', `<img src="${esc(img.src)}">`), width: w, height: h, transparent: true
+    html: page('body{margin:0}img{display:block;width:100vw;height:100vh}', `<img src="${esc(img.src)}">`), width: w, height: h, transparent: true, space
   }))
 }
 
@@ -77,8 +77,8 @@ async function withMarkdown<T>(content: string, base: string | null, width: numb
   } finally { host.remove() }
 }
 
-const markdownSvg = (content: string, base: string | null, width: number, whole: boolean, prefix: string, font: string) =>
-  withMarkdown(content, base, width, whole, async (host) => ({ ...(await domToSvg(host, imageData, prefix)), height: host.getBoundingClientRect().height }), font)
+const markdownSvg = (content: string, base: string | null, width: number, whole: boolean, prefix: string, font: string, space?: string) =>
+  withMarkdown(content, base, width, whole, async (host) => ({ ...(await domToSvg(host, (img, w, h) => imageData(img, w, h, space), prefix)), height: host.getBoundingClientRect().height }), font)
 
 export interface MarkdownPage {
   svg: string
@@ -91,8 +91,8 @@ export interface MarkdownPage {
   breaks: number[]
 }
 /** A whole Markdown document as one tall SVG. For A4 paging, pass the printable width and no padding. */
-export async function markdownDocument(content: string, base: string | null, { width = PAGE_WIDTH, pad = PAGE_PAD, font = FONT }: { width?: number; pad?: number; font?: string } = {}): Promise<MarkdownPage> {
-  const { svg, breaks, height } = await markdownSvg(content, base, width - pad * 2, true, 'md', font)
+export async function markdownDocument(content: string, base: string | null, { width = PAGE_WIDTH, pad = PAGE_PAD, font = FONT, space }: { width?: number; pad?: number; font?: string; space?: string } = {}): Promise<MarkdownPage> {
+  const { svg, breaks, height } = await markdownSvg(content, base, width - pad * 2, true, 'md', font, space)
   const h = Math.max(1, Math.ceil(height) + pad * 2)
   return {
     svg: svgDoc(width, h, `<rect width="${n(width)}" height="${h}" fill="#ffffff"/><g transform="translate(${n(pad)} ${n(pad)})">${svg}</g>`),
@@ -118,16 +118,16 @@ function laidOut<T>(markup: string[], fn: (groups: SVGGElement[]) => T): T {
 }
 
 /** The same box as the card on screen: a 1px border with the content inside it. */
-async function docSvg(e: DocEl, id: string, font: string): Promise<string> {
+async function docSvg(e: DocEl, id: string, font: string, space?: string): Promise<string> {
   const title = `<text x="12" y="20.5" font-family="${esc(font)}" font-size="12" font-weight="600" fill="#4a5263">${esc(ellipsis(e.title, e.w - 24))}</text>`
   const w = Math.max(1, e.w - 2), h = Math.max(1, e.h - DOC_HEADER - 1)
   let body: string
   if (e.kind === 'markdown') {
-    const { svg } = await markdownSvg(e.content, null, Math.max(1, w - DOC_PAD * 2), false, id, font)
+    const { svg } = await markdownSvg(e.content, null, Math.max(1, w - DOC_PAD * 2), false, id, font, space)
     body = `<g transform="translate(${1 + DOC_PAD} ${DOC_HEADER + DOC_PAD})">${svg}</g>`
   } else {
     // Arbitrary HTML/CSS has no faithful SVG equivalent, so it is embedded as a 2x bitmap.
-    body = `<image x="1" y="${DOC_HEADER}" width="${n(w)}" height="${n(h)}" preserveAspectRatio="none" href="${pngUrl(await window.api.renderPng({ html: e.content, width: w, height: h }))}"/>`
+    body = `<image x="1" y="${DOC_HEADER}" width="${n(w)}" height="${n(h)}" preserveAspectRatio="none" href="${pngUrl(await window.api.renderPng({ html: e.content, width: w, height: h, space }))}"/>`
   }
   return `<clipPath id="${id}"><rect x="1" y="1" width="${n(w)}" height="${n(Math.max(1, e.h - 2))}" rx="9"/></clipPath>` +
     `<rect width="${n(e.w)}" height="${n(e.h)}" rx="10" fill="#ffffff"/><g clip-path="url(#${id})">` +
@@ -163,17 +163,17 @@ function area(els: El[], boxes: Box[], masks: Masks): Box {
 /** Each blurred background draws everything beneath it a second time, so many on top of each other would take forever. */
 const MAX_BACKDROPS = 6
 
-/** Draws the elements, cropped to `region` when given. */
-export const boardSvg = async (all: El[], background: string, region?: Box, font = FONT, masks = NO_MASKS): Promise<string> => (await boardPicture(all, background, region, font, masks)).svg
+/** Draws the elements, cropped to `region` when given. `space` is the workspace of the board. */
+export const boardSvg = async (all: El[], background: string, region?: Box, font = FONT, masks = NO_MASKS, space?: string): Promise<string> => (await boardPicture(all, background, region, font, masks, space)).svg
 /** The same, with the part of the board it shows. */
-export async function boardPicture(all: El[], background: string, region?: Box, font = FONT, masks = NO_MASKS): Promise<{ svg: string; box: Box }> {
+export async function boardPicture(all: El[], background: string, region?: Box, font = FONT, masks = NO_MASKS, space?: string): Promise<{ svg: string; box: Box }> {
   await fontsReady()
   const els = unmasked(all, masks), items = drawn(els, font), a = region ?? area(els, items.map((i) => i.box), masks), { hex, alpha } = plainColor(safeColor(background))
   const paper = alpha ? `<rect width="${a.w}" height="${a.h}" fill="${esc(hex)}"${alpha < 1 ? ` fill-opacity="${n(alpha)}"` : ''}/>` : ''
   let parts: string[] = [], backdrops = 0
   for (const [i, e] of els.entries()) {
     // Ids in a board file are free text and may repeat, so clip paths are numbered instead.
-    const inner = e.type === 'doc' ? await docSvg(e, `doc-${i}`, font) : items[i].markup
+    const inner = e.type === 'doc' ? await docSvg(e, `doc-${i}`, font, space) : items[i].markup
     const c = center({ x: 0, y: 0, w: e.w, h: e.h })
     const place = `transform="translate(${n(e.x - a.x)} ${n(e.y - a.y)})${e.rotation ? ` rotate(${n(e.rotation)} ${n(c.x)} ${n(c.y)})` : ''}"`, blur = backdropBlur(e), clip = masks.clip(e)
     if (blur && parts.length && backdrops++ < MAX_BACKDROPS) {
@@ -200,12 +200,12 @@ const htmlPage = (title: string, css: string, body: string) =>
   `<title>${esc(title)}</title>\n<style>\n*{box-sizing:border-box}\n${css}</style>\n</head>\n<body>\n${body}\n</body>\n</html>\n`
 
 /** Markdown as HTML that needs no other file. The prefix keeps the ids of several documents on one page apart. */
-const markdownHtml = (content: string, base: string | null, width: number, prefix = '') => withMarkdown(content, base, width, false, async (host) => {
+const markdownHtml = (content: string, base: string | null, width: number, prefix = '', space?: string) => withMarkdown(content, base, width, false, async (host) => {
   host.querySelectorAll('picture source').forEach((s) => s.remove())
   for (const img of host.querySelectorAll('img')) {
     if (/^data:/i.test(img.src)) continue
     const box = img.getBoundingClientRect(), w = Math.round(box.width) || img.naturalWidth, h = Math.round(box.height) || img.naturalHeight
-    const data = w && h && img.naturalWidth ? await imageData(img, w, h).catch(() => null) : null
+    const data = w && h && img.naturalWidth ? await imageData(img, w, h, space).catch(() => null) : null
     img.removeAttribute('srcset')
     if (data) {
       img.src = data
@@ -222,7 +222,7 @@ const markdownHtml = (content: string, base: string | null, width: number, prefi
 })
 
 /** A board as a web page: vector shapes, selectable text, and documents that still scroll and run. */
-async function boardHtml(all: El[], background: string, title: string, masks: Masks): Promise<string> {
+async function boardHtml(all: El[], background: string, title: string, masks: Masks, space?: string): Promise<string> {
   await fontsReady()
   const els = unmasked(all, masks), a = area(els, drawn(els, FONT).map((i) => i.box), masks)
   const parts: string[] = []
@@ -232,7 +232,7 @@ async function boardHtml(all: El[], background: string, title: string, masks: Ma
     if (e.type !== 'doc') inner = `<svg width="${n(Math.max(1, e.w))}" height="${n(Math.max(1, e.h))}"${cut}>${elementSvg(e, false, `e${i}`)}</svg>`
     else {
       const body = e.kind === 'markdown'
-        ? `<div class="card-body"><div class="markdown-body">${await markdownHtml(e.content, null, Math.max(1, e.w - 2 - DOC_PAD * 2), `doc-${i}-`)}</div></div>`
+        ? `<div class="card-body"><div class="markdown-body">${await markdownHtml(e.content, null, Math.max(1, e.w - 2 - DOC_PAD * 2), `doc-${i}-`, space)}</div></div>`
         // The same isolation as in the app: the page runs, but cannot reach the exported file around it.
         : `<iframe title="${esc(e.title)}" sandbox="allow-scripts allow-popups allow-forms" srcdoc="${esc(e.content)}"></iframe>`
       inner = `<div class="card"${cut}><div class="card-title">${esc(e.title)}</div>${body}</div>`
@@ -242,45 +242,45 @@ async function boardHtml(all: El[], background: string, title: string, masks: Ma
   // An element's box can cover others, so only what can be read or used takes the pointer.
   const css = `body{margin:0;background:${esc(safeColor(background))}}\n.board{position:relative;isolation:isolate;width:${a.w}px;height:${a.h}px;margin:0 auto}\n` +
     `.el{position:absolute;pointer-events:none}\n.backdrop{position:absolute;inset:0}\n.el>svg{display:block;position:relative;overflow:visible}\n.el text,.card{pointer-events:auto}\n${CARD_CSS}`
-  return htmlPage(title, css + mdCss + await embeddedFonts(els, base64), `<div class="board">\n${parts.join('\n')}\n</div>`)
+  return htmlPage(title, css + mdCss + await embeddedFonts(els, base64, space), `<div class="board">\n${parts.join('\n')}\n</div>`)
 }
 
-/** `masks` are those of the whole board, so that a part of it looks as it does there. */
-export async function exportBoard(format: ExportFormat, all: El[], background: string, title = 'Board', masks = NO_MASKS): Promise<Uint8Array | string> {
+/** `masks` are those of the whole board, so that a part of it looks as it does there. `space` is the workspace it is in. */
+export async function exportBoard(format: ExportFormat, all: El[], background: string, title = 'Board', masks = NO_MASKS, space?: string): Promise<Uint8Array | string> {
   const els = all.filter((e) => !e.hidden)
   if (all.length && !els.length) throw new Error('Everything here is hidden. Show an element, then export again.')
-  if (format === 'html') return boardHtml(els, background, title, masks)
-  const svg = await boardSvg(els, background, undefined, format === 'svg' ? FILE_FONT : FONT, masks)
+  if (format === 'html') return boardHtml(els, background, title, masks, space)
+  const svg = await boardSvg(els, background, undefined, format === 'svg' ? FILE_FONT : FONT, masks, space)
   if (format === 'svg') {
-    const fonts = await embeddedFonts(els, base64)
+    const fonts = await embeddedFonts(els, base64, space)
     return fonts ? svg.replace(/<svg [^>]*>/, (open) => `${open}<style>${fonts}</style>`) : svg
   }
-  return format === 'png' ? window.api.svgToPng(svg) : window.api.svgToPdf(svg)
+  return format === 'png' ? window.api.svgToPng(svg, undefined, space) : window.api.svgToPdf(svg, space)
 }
 
-export async function exportText(format: ExportFormat, kind: 'markdown' | 'html', content: string, path: string | null, base: string | null, title = 'Document'): Promise<Uint8Array | string> {
+export async function exportText(format: ExportFormat, kind: 'markdown' | 'html', content: string, path: string | null, base: string | null, title = 'Document', space?: string): Promise<Uint8Array | string> {
   if (format === 'html') {
     // An HTML document already is the page.
     if (kind === 'html') return content
     const css = `body{margin:0;background:#fff}\n.page{max-width:${PAGE_WIDTH}px;margin:0 auto;padding:${PAGE_PAD}px}\n@media print{.page{padding:0}}\n`
-    return htmlPage(title, css + mdCss, `<main class="page"><div class="markdown-body">${await markdownHtml(content, base, PAGE_WIDTH - PAGE_PAD * 2)}</div></main>`)
+    return htmlPage(title, css + mdCss, `<main class="page"><div class="markdown-body">${await markdownHtml(content, base, PAGE_WIDTH - PAGE_PAD * 2, '', space)}</div></main>`)
   }
   if (kind === 'markdown') {
     if (format !== 'pdf') {
-      const { svg } = await markdownDocument(content, base, { font: format === 'svg' ? FILE_FONT : FONT })
-      return format === 'svg' ? svg : window.api.svgToPng(svg)
+      const { svg } = await markdownDocument(content, base, { font: format === 'svg' ? FILE_FONT : FONT, space })
+      return format === 'svg' ? svg : window.api.svgToPng(svg, undefined, space)
     }
     const body = await withMarkdown(content, base, PDF_TEXT_WIDTH, true, (host) => host.innerHTML)
     try {
-      return await window.api.renderPdf({ html: page(`${mdCss}body{margin:0;background:#fff;-webkit-print-color-adjust:exact}`, `<div class="markdown-body">${body}</div>`), width: PDF_WIDTH, paged: true })
+      return await window.api.renderPdf({ html: page(`${mdCss}body{margin:0;background:#fff;-webkit-print-color-adjust:exact}`, `<div class="markdown-body">${body}</div>`), width: PDF_WIDTH, paged: true, space })
     } catch {
       // Printing keeps links clickable but is not available on every system. Drawing the pages always works.
-      const { svg, breaks } = await markdownDocument(content, base, { width: PDF_TEXT_WIDTH, pad: 0 })
-      return window.api.svgToPdfPages(svg, breaks)
+      const { svg, breaks } = await markdownDocument(content, base, { width: PDF_TEXT_WIDTH, pad: 0, space })
+      return window.api.svgToPdfPages(svg, breaks, space)
     }
   }
-  if (format === 'pdf') return window.api.renderPdf({ html: content, width: 1024, paged: true, basePath: path })
-  const png = await window.api.renderPng({ html: content, width: 1280, basePath: path })
+  if (format === 'pdf') return window.api.renderPdf({ html: content, width: 1024, paged: true, basePath: path, space })
+  const png = await window.api.renderPng({ html: content, width: 1280, basePath: path, space })
   if (format === 'png') return png
   // PNG stores its pixel size at bytes 16-23.
   const view = new DataView(png.buffer, png.byteOffset)

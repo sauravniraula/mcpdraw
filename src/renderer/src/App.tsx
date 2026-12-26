@@ -2,7 +2,7 @@ import { Check, ChevronDown, Download, FolderOpen, Layers, Monitor, Moon, PanelL
 import { Component, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { create } from 'zustand'
 import { APP_NAME, kindFromName, type DocKind, type ExportFormat, type McpStatus, type MenuCommand } from '../../shared/api'
-import { canEdit, type SyncStatus } from '../../shared/cloud'
+import { canEdit, canManage, type SyncStatus } from '../../shared/cloud'
 import { CanvasView } from './canvas/CanvasView'
 import { DocumentEditor, editorHistory } from './components/DocumentEditor'
 import { Mark } from './components/Art'
@@ -19,10 +19,10 @@ import { Sync } from './components/Sync'
 import { SyncButton } from './components/SyncButton'
 import { Tooltip } from './components/Tooltip'
 import { Workspace } from './components/Workspace'
-import { activate, activeDoc, closeAll, closeDoc, exportDoc, setAutoSave, openDialog, openDropped, openFile, openRecent, saveDoc, setText, toast as notify, useDocs, type Doc } from './lib/docs'
+import { activate, activeDoc, closeAll, closeDoc, exportDoc, setAutoSave, openDialog, openDropped, openFile, openRecent, saveDoc, setText, spaceOf, toast as notify, useDocs, type Doc } from './lib/docs'
 import { togglePanel, usePanels, visible } from './lib/panels'
 import { loadRecent, useRecent } from './lib/recent'
-import { useSpaces } from './lib/spaces'
+import { InSpace, useSpaces } from './lib/spaces'
 import { setTheme, THEMES, useTheme, type Theme } from './lib/theme'
 import { attempt, changeLibrary, createDoc, toggleSidebar, useWorkspace } from './lib/workspace'
 
@@ -193,7 +193,7 @@ function Tabs({ docs, active }: { docs: Doc[]; active: string | null }) {
   const list = useRef<HTMLDivElement>(null)
   const spaces = useSpaces()
   /** The name of the workspace a document is in, when that is not the open one. */
-  const elsewhere = (d: Doc) => { const id = d.path && spaces.of(d.path); return id && id !== spaces.open ? spaces.list.find((s) => s.id === id)?.name : undefined }
+  const elsewhere = (d: Doc) => { const id = spaceOf(d); return id && id !== spaces.open ? spaces.list.find((s) => s.id === id)?.name : undefined }
   const name = docs.find((d) => d.id === active)?.name
   const selected = () => list.current?.querySelector<HTMLElement>('[aria-selected=true]')
   /** Marks the edges that have more tabs behind them, so CSS can fade them. */
@@ -302,8 +302,8 @@ export interface Cloud {
   /** The button that makes a link to the open document. */
   share: (path: string | null) => ReactNode
   openShare: (path: string) => void
-  /** Opens the people of the workspace. Only for those who may invite someone. */
-  invite?: () => void
+  /** Opens the people of the workspace that is chosen in the sidebar. */
+  invite: () => void
 }
 
 function Shell({ cloud }: { cloud: Cloud | null }) {
@@ -329,8 +329,9 @@ function Shell({ cloud }: { cloud: Cloud | null }) {
   }, [message, active])
   const shown = useTheme((s) => s.shown)
   const mcp = useMcp(), sync = useSync(), { web } = window.api
+  const space = useSpaces((s) => s.list.find((x) => x.id === s.open)), role = space?.role ?? 'viewer'
   // Someone who only reads a workspace has nothing to make in it.
-  const makes = !web || canEdit(web.workspace.role)
+  const makes = !web || canEdit(role)
   const recent = useRecent((s) => s.files)
   const collapsed = useWorkspace((s) => s.collapsed)
   const layers = usePanels((s) => visible(s).layers), properties = usePanels((s) => visible(s).properties)
@@ -393,22 +394,22 @@ function Shell({ cloud }: { cloud: Cloud | null }) {
         {!web && <McpButton state={!mcp.status?.enabled ? 'off' : mcp.status.error ? 'error' : 'on'} onOpen={() => run('mcp-settings')} />}
         {cloud?.apps}
         <Menu label="Theme" icon={shown === 'dark' ? Moon : Sun} items={themeItems} />
-        {active && makes && cloud?.share(docs.find((d) => d.id === active)?.path ?? null)}
+        {active && cloud?.share(docs.find((d) => d.id === active)?.path ?? null)}
         {active && <Menu label="Export" icon={Download} disabled={!!busy} items={exportItems} wide />}
       </nav>
       <div className="workbench">
-        <Sidebar><Sections><Spaces /><Workspace onShare={cloud?.openShare} onInvite={cloud?.invite} /></Sections></Sidebar>
+        <Sidebar><Sections><Spaces /><Workspace onShare={cloud?.openShare} onInvite={cloud && canManage(role) ? cloud.invite : undefined} /></Sections></Sidebar>
         <main ref={area}>
           {docs.map((d) => (
             <section key={d.id} data-doc={d.id} id={`panel-${d.id}`} role="tabpanel" aria-labelledby={`tab-${d.id}`} hidden={d.id !== active}>
-              <Boundary what={d.name} onSave={() => void saveDoc(d.id, true)}>
+              <InSpace value={spaceOf(d)}><Boundary what={d.name} onSave={() => void saveDoc(d.id, true)}>
                 {d.kind === 'canvas' ? <CanvasView board={d.board} active={d.id === active} /> : <DocumentEditor id={d.id} kind={d.kind} text={d.text} path={d.path} onChange={(t) => setText(d.id, t)}><span className="grow" /></DocumentEditor>}
-              </Boundary>
+              </Boundary></InSpace>
             </section>
           ))}
           {!docs.length && (
             <div className="home">
-              <h1><Mark size={24} />{makes ? 'What are you making?' : web!.workspace.name}</h1>
+              <h1><Mark size={24} />{makes ? 'What are you making?' : space?.name}</h1>
               {makes && <StartTiles kinds={KINDS.map(([kind, title, text, shortcut]) => [kind, title, text, web ? '' : keys(shortcut)])} onPick={(kind) => run(`new-${kind}`)} />}
               <RecentFiles files={recent} onOpen={(path) => void openRecent(path)}>
                 <button className="button open" onClick={() => void openDialog()}><FolderOpen size={15} /> Open a file</button>
@@ -453,7 +454,8 @@ export function App({ cloud }: { cloud: Cloud | null }) {
     if (!web) window.addEventListener('keydown', switchTab, true)
     return () => { off.forEach((f) => f()); window.removeEventListener('keydown', switchTab, true) }
   }, [])
-  const title = useDocs((s) => s.docs.find((d) => d.id === s.active)?.name ?? APP_NAME)
+  const space = useSpaces((s) => (cloud ? s.list.find((x) => x.id === s.open)?.name : undefined))
+  const title = useDocs((s) => s.docs.find((d) => d.id === s.active)?.name ?? (space ? `${space} – ${APP_NAME}` : APP_NAME))
   useEffect(() => { document.title = title }, [title])
   return <Boundary what="The window"><Shell cloud={cloud} /></Boundary>
 }

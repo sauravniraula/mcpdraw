@@ -1,17 +1,18 @@
 import { useState } from 'react'
 import { APP_NAME } from '../../../shared/api'
-import { canManage, type CloudConfig, type CloudWorkspace, type Me, type Role } from '../../../shared/cloud'
+import { canManage, type CloudConfig, type Me, type Role } from '../../../shared/cloud'
 import { Dialog, when } from '../components/Dialog'
+import { forgetWorkspace, nameWorkspace } from './membership'
 import { leave } from './CloudMenu'
 import { Face } from './Face'
 import { CopyButton, Field, Form, useAction, useLoad } from './forms'
 import { RolePicker } from './RolePicker'
-import { ask, auth, go, inviteLink, ROLES, START } from './session'
+import { ask, auth, inviteLink, ROLES } from './session'
 
 const ORDER: Role[] = ['owner', 'admin', 'member', 'viewer']
 
 /** Who is in the workspace, who is invited, and the workspace itself. Shows only what the own role may do; the server checks it again. */
-export function People({ me, workspace, offer, onClose }: { me: Me; workspace: CloudWorkspace; offer: CloudConfig; onClose: () => void }) {
+export function People({ me, workspace, offer, onClose }: { me: Me; workspace: { id: string; name: string; role: Role }; offer: CloudConfig; onClose: () => void }) {
   const query = { organizationId: workspace.id }, manage = canManage(workspace.role), owner = workspace.role === 'owner'
   const { data, problem, again } = useLoad(async () => {
     const [{ members }, invitations] = await Promise.all([
@@ -82,7 +83,7 @@ export function People({ me, workspace, offer, onClose }: { me: Me; workspace: C
                   ? <div className="row-actions sure" role="group" aria-label={self ? 'Leave this workspace?' : `Remove ${m.user.name}?`}>
                       <button type="button" className="quiet plain" onClick={() => setSure(null)}>Keep</button>
                       <button type="button" className="danger" ref={(el) => el?.focus()} aria-disabled={busy} onClick={() => (self
-                        ? void run(() => leave(async () => { await ask(auth.organization.leave(query)); await go(START) }))
+                        ? void run(() => leave(async () => { await ask(auth.organization.leave(query)); onClose(); forgetWorkspace(workspace.id) }, workspace.id))
                         : change(() => ask(auth.organization.removeMember({ memberIdOrEmail: m.id, ...query }))))}>{self ? 'Leave now' : 'Remove now'}</button>
                     </div>
                   : <div className="row-actions">
@@ -96,8 +97,7 @@ export function People({ me, workspace, offer, onClose }: { me: Me; workspace: C
 
         {owner && <section className="part" aria-labelledby="workspace-title">
           <h3 id="workspace-title">Workspace</h3>
-          {/* Every path in the app starts with the name, so the page is loaded again with the new one. */}
-          <Form className="form line" kind="button" button="Rename" submit={async ({ name }) => { if (name === workspace.name) return; await ask(auth.organization.update({ data: { name }, ...query })); await leave(() => go(`/w/${workspace.id}`)) }}>
+          <Form className="form line" kind="button" button="Rename" submit={async ({ name }) => { if (name === workspace.name) return; await ask(auth.organization.update({ data: { name }, ...query })); nameWorkspace(workspace.id, name) }}>
             <Field label="Name" name="name" maxLength={80} autoComplete="off" defaultValue={workspace.name} />
           </Form>
           {sure !== 'workspace'
@@ -107,7 +107,8 @@ export function People({ me, workspace, offer, onClose }: { me: Me; workspace: C
                 <Form className="form" kind="danger" button="Delete for good" busy="Deleting…" back={{ label: 'Keep it', run: () => setSure(null) }} submit={async ({ confirm }) => {
                   if (confirm !== workspace.name) throw new Error('This is not the name of the workspace.')
                   await ask(auth.organization.delete(query))
-                  await go(START)
+                  onClose()
+                  forgetWorkspace(workspace.id)
                 }}>
                   <Field label={`Type “${workspace.name}” to confirm`} name="confirm" autoComplete="off" spellCheck={false} first />
                 </Form>

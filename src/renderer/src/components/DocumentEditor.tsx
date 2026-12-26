@@ -8,12 +8,13 @@ import { Decoration, keymap, WidgetType, type DecorationSet } from '@codemirror/
 import { tags as t } from '@lezer/highlight'
 import { EditorView, basicSetup } from 'codemirror'
 import { Code, Columns2, Eye } from 'lucide-react'
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useDocs } from '../lib/docs'
 import { caretAt, colorOf, othersIn, useLive } from '../lib/live'
 import { renderMarkdown } from '../lib/markdown'
 import { splice, type Splice } from '../lib/merge'
+import { InSpace } from '../lib/spaces'
 import { fencedCode, markdownKeys } from './markdown-tools'
 import { syncScroll } from './scroll-sync'
 import './presence.css'
@@ -245,7 +246,7 @@ export const HtmlPreview = memo(function HtmlPreview({ id, html: source, path = 
   /** False while nobody can see the preview. It catches up when shown. */
   live?: boolean
 }) {
-  const [frames, setFrames] = useState<Frame[]>([])
+  const [frames, setFrames] = useState<Frame[]>([]), space = useContext(InSpace) ?? undefined
   const root = useRef<HTMLDivElement>(null)
   const version = useRef(0)
   /** When the page was last replaced. */
@@ -262,7 +263,7 @@ export const HtmlPreview = memo(function HtmlPreview({ id, html: source, path = 
     if (!live || (last?.source === source && last.path === path)) return
     let current = true
     const t = setTimeout(async () => {
-      const url = new URL(await window.api.setPreview(id, source + keepScroll(scroll.current), path))
+      const url = new URL(await window.api.setPreview(id, source + keepScroll(scroll.current), path, space))
       if (!current) return
       shown.current = { source, path, live }
       url.searchParams.set('v', String(++version.current))
@@ -273,7 +274,7 @@ export const HtmlPreview = memo(function HtmlPreview({ id, html: source, path = 
       setTimeout(() => ready(src), 2000)
     }, wasLive ? 300 : 0)
     return () => { current = false; clearTimeout(t) }
-  }, [id, source, path, live])
+  }, [id, source, path, live, space])
   useEffect(() => () => window.api.dropPreview(id), [id])
   useEffect(() => {
     const message = (e: MessageEvent) => {

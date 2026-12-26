@@ -1,8 +1,8 @@
 import type { DocKind, Entry } from '../../../shared/api'
 import type { Changes, CloudFile } from '../../../shared/cloud'
-import { call } from './http'
+import { call, CloudFailure } from './http'
 
-/** The list of files of the workspace, kept in the page. The only place that knows which file is behind a path. */
+/** The list of files of a workspace, kept in the page. The only place that knows which file is behind a path. */
 
 /** A workspace can have any name. In a path it is one part, and it stays the same while the page is open. */
 export const segment = (name: string) => name.replace(/[\\/:\p{Cc}]+/gu, '-').replace(/^[\s.]+|[\s.]+$/g, '') || 'Workspace'
@@ -107,6 +107,9 @@ const EVERY = 15_000, SLOWEST = 60_000
 /** Time until the next look after this many failures in a row. */
 export const pause = (failures: number) => Math.min(SLOWEST, EVERY * 2 ** failures)
 
+/** How closely a tree is kept current: `near` for the workspace on screen, `far` for one that only has open tabs, `off` for one that nobody looks at. */
+export type Watch = 'near' | 'far' | 'off'
+
 export interface Tree {
   files: Files
   /** Resolves when the files are known for the first time. Rejects when they can't be read; the next call tries again. */
@@ -118,20 +121,21 @@ export interface Tree {
   /** Takes over what the server answered to a change of our own. Returns its path. */
   took(file: CloudFile): string
   onChange(cb: (moved: Moved) => void): () => void
+  watch(how: Watch): void
 }
 
-/** Keeps the files of a workspace current: at once when the page gets the focus, and every few seconds while it can be seen. */
-export function openTree(workspace: { id: string; name: string }): Tree {
-  const files = new Files(`/${segment(workspace.name)}`), heard = new Set<(moved: Moved) => void>()
+/** Keeps the files of a workspace current while it is watched: at once when the page gets the focus, and every few seconds while it can be seen. */
+export function openTree(workspace: string, root: string): Tree {
+  const files = new Files(root), heard = new Set<(moved: Moved) => void>()
   let seq = 0, known = false, failures = 0, again = false, readAt = 0
-  let running: Promise<void> | null = null, timer: ReturnType<typeof setTimeout> | undefined
+  let watched: Watch = 'off', running: Promise<void> | null = null, timer: ReturnType<typeof setTimeout> | undefined
 
   const tell = (moved: Moved) => { if (known && (moved.dirs.length || moved.files.length)) heard.forEach((cb) => cb(moved)) }
   async function read() {
     const list: CloudFile[] = []
     let since = seq
     for (let more = true; more;) {
-      const page = await call<Changes>(`/w/${workspace.id}/changes?since=${since}`, { signal: AbortSignal.timeout(30_000) })
+      const page = await call<Changes>(`/w/${workspace}/changes?since=${since}`, { signal: AbortSignal.timeout(30_000) })
       list.push(...page.files)
       // A page that leads nowhere must not be asked for for ever.
       more = page.more && page.seq > since
@@ -146,7 +150,7 @@ export function openTree(workspace: { id: string; name: string }): Tree {
   const visible = () => document.visibilityState === 'visible'
   function plan() {
     clearTimeout(timer)
-    if (visible()) timer = setTimeout(() => void sync(), pause(failures))
+    if (watched !== 'off' && visible()) timer = setTimeout(() => void sync(), watched === 'near' ? pause(failures) : SLOWEST)
   }
   /** One look at a time. Asking during one gives another one after it, because it may have missed what was just done. */
   function look(): Promise<void> {
@@ -157,11 +161,16 @@ export function openTree(workspace: { id: string; name: string }): Tree {
         do { again = false; await read() } while (again)
         failures = 0
         readAt = Date.now()
-      } catch (e) { failures++; throw e } finally { running = null; plan() }
+      } catch (e) {
+        failures++
+        // Perhaps the person is no longer in it. Whoever keeps the list of workspaces finds out.
+        if (e instanceof CloudFailure && (e.code === 'not-found' || e.code === 'forbidden')) window.dispatchEvent(new Event('openpleat:workspaces'))
+        throw e
+      } finally { running = null; plan() }
     })())
   }
   const sync = () => look().catch(() => {})
-  const wake = () => { if (visible()) void sync(); else clearTimeout(timer) }
+  const wake = () => { if (watched === 'off') return; if (visible()) void sync(); else clearTimeout(timer) }
   window.addEventListener('focus', wake)
   window.addEventListener('online', wake)
   document.addEventListener('visibilitychange', wake)
@@ -176,6 +185,14 @@ export function openTree(workspace: { id: string; name: string }): Tree {
       void sync()
       return files.pathOf(file.id) ?? `${files.root}/${file.name}`
     },
-    onChange: (cb) => { heard.add(cb); return () => { heard.delete(cb) } }
+    onChange: (cb) => { heard.add(cb); return () => { heard.delete(cb) } },
+    watch(how) {
+      const was = watched
+      watched = how
+      if (how === was || running) return
+      // What was not looked at for a while, or only now and then, may have changed.
+      if (how === 'near' && known && visible() && Date.now() - readAt >= EVERY) void sync()
+      else plan()
+    }
   }
 }

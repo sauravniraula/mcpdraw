@@ -1,5 +1,6 @@
+import { createContext } from 'react'
 import { create } from 'zustand'
-import type { Role } from '../../../shared/cloud'
+import { canEdit, type Role } from '../../../shared/cloud'
 
 /**
  * The workspaces of the sidebar and which of them is open. Whoever knows them calls `connectSpaces` and keeps `list` and `open`
@@ -59,6 +60,11 @@ interface State {
 }
 export const useSpaces = create<State>(() => ({ list: [], open: null, on: null, of: () => null }))
 export const connectSpaces = (on: SpaceActions, of: State['of'] = () => null) => useSpaces.setState({ on, of })
+
+/** The workspace of the document that something is drawn for. It need not be the open one. */
+export const InSpace = createContext<string | null>(null)
+/** Whether the person may change what is in a workspace of the cloud. Not in one that they are no longer in. */
+export const mayEditIn = (id: string | null) => { const role = useSpaces.getState().list.find((s) => s.id === id)?.role; return !!role && canEdit(role) }
 
 export const copiesIn = (n: number) => `${n} ${n === 1 ? 'file' : 'files'} changed in two places`
 

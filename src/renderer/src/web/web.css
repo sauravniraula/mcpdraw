@@ -43,8 +43,7 @@
 .field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 12px; align-content: start; }
 .field > label { grid-area: 1 / 1; font-weight: 500; overflow-wrap: anywhere; }
 .field > a { grid-area: 1 / 2; font-size: var(--text-s); }
-.field > :is(input, select, .segmented) { grid-area: 2 / 1 / auto / -1; }
-.field > .segmented button { flex: 1; height: 30px; }
+.field > :is(input, select) { grid-area: 2 / 1 / auto / -1; }
 .field > input { -webkit-appearance: none; appearance: none; width: 100%; height: 34px; padding: 0 10px; border: 0; border-radius: 7px; background: var(--field); }
 .field > input:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
 .field > input:read-only { color: var(--muted); }
@@ -124,8 +123,7 @@ button.danger.start { margin-left: -12px; }
 .app-list.people > li > span:not(.face) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sure .danger { margin-right: -10px; }
 
-/* The workspace at the left of the top bar */
-.app[data-platform='web'] .tabs > .menu:first-child > .menu-text { max-width: 200px; }
+/* The menu of the person at the left of the top bar */
 .app[data-platform='web'] .tabs > .menu:first-child > [role='menu'] { max-width: calc(100vw - 12px); max-height: calc(100vh - 48px); overflow: auto; }
 
 /* Touch screens zoom into fields with smaller text. */
@@ -141,7 +139,6 @@ button.danger.start { margin-left: -12px; }
   .form.invite { grid-template-columns: minmax(0, 1fr) auto; }
   .form.invite > .field:first-child { grid-column: 1 / -1; }
   .role-button, .form.invite > button, .field > .role-picker .role-button, .app-list.people .quiet { min-height: 44px; }
-  .app[data-platform='web'] .tabs > .menu:first-child > .menu-text { max-width: 96px; }
 }
 
 /* The person who is signed in, first in the top bar */

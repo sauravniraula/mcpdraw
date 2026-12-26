@@ -128,7 +128,11 @@ type RenderJob =
   | { kind: 'pdf'; html: string; width: number; height?: number; paged?: boolean }     // 5 also uses it for svgToPdf and svgToPdfPages
 ```
 
-Addresses of the page: `/s/:token` for a shared document, `/sign-in`, `/sign-up`, `/reset`, `/invite/:id`, `/device?user_code=`, `/w/:workspace`, `/w/:workspace/f/:file`. Changing the workspace loads the page again, so a `window.api` belongs to one workspace. In the web app a path is `/<workspace name>/<folder>/<name>`; only `web/tree.ts` knows the ids behind it.
+Addresses of the page: `/s/:token` for a shared document, `/sign-in`, `/sign-up`, `/reset`, `/invite/:id`, `/device?user_code=`, `/connect?…`, `/w/:workspace`, `/w/:workspace/f/:file`. With a document in front, the address is that of the document, in its own workspace.
+
+Changing the workspace does not load the page. In the web app a path is `/<workspace name>/<folder>/<name>`, and everything about a file goes to the workspace that its path starts with, never to the one that is chosen: saving, sharing, the role, live editing, previews, fonts and exports. What has no file yet says for which workspace it is. Names are not unique and can change, so `web/api.ts` gives each workspace a start of its own for its paths, such as `/Studio (2)`, which stays while the page is open. `web/files.ts` is everything about one workspace, made when it is needed, and only its `web/tree.ts` knows the ids behind the paths. The list of files is asked for every 15 seconds for the chosen workspace, every minute for others with open tabs, and never while the page is hidden. Nothing moves from one workspace to another.
+
+`web/membership.ts` keeps the workspaces of the account. When the person is no longer in one, its tabs close, except those with edits that did not arrive: they stay without a file and are saved where the person may write.
 
 `VITE_TARGET=web` builds the page for the web into `dist-web`; without it nothing of `src/renderer/src/web/` is in the app.
 

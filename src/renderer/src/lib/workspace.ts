@@ -86,9 +86,12 @@ export async function refresh(dirs?: string[]) {
   await Promise.all([...new Set(showing)].filter((d) => !dirs || dirs.includes(d)).map(load))
 }
 
+/** Unfolded folders of the libraries that were open before this one, by their path. */
+const unfolded = new Map<string, ReadonlySet<string>>()
 async function show(root: Workspace) {
-  const last = saved()
-  set({ ...EMPTY, root, expanded: new Set(last.path === root.path ? last.expanded : []) })
+  const last = saved(), before = get()
+  if (before.root) unfolded.set(before.root.path, before.expanded)
+  set({ ...EMPTY, root, expanded: unfolded.get(root.path) ?? new Set(last.path === root.path ? last.expanded : []) })
   await Promise.all([root.path, ...get().expanded].map(load))
 }
 
@@ -107,9 +110,18 @@ export async function changeLibrary(toDefault = false) {
 }
 export const setLibrary = async (path: string | null, moveFiles: boolean) => adopt(await window.api.mcpSetLibrary(path, moveFiles))
 
+let opening = 0
 /** Shows the library. */
 export async function openLibrary() {
-  try { await show(await window.api.library()) } catch (e) { set({ error: reason(e) }) }
+  const turn = ++opening
+  try { const root = await window.api.library(); if (turn === opening) await show(root) } catch (e) { if (turn === opening) set({ error: reason(e) }) }
+}
+/** Shows the library of another workspace. Nothing of the one before may stay under its name while the new one is on its way. */
+export function changeWorkspace() {
+  const { root, expanded } = get()
+  if (root) unfolded.set(root.path, expanded)
+  set({ ...EMPTY, root: null })
+  return openLibrary()
 }
 
 /** Opens the library and keeps the sidebar current. Returns a function that stops it. */
@@ -135,8 +147,12 @@ export async function expand(dir: string, open = !get().expanded.has(dir)) {
   if (error) toast(error, true)
 }
 
+/** Whether a path is in the library that shows. On the web, AI apps also work with files of other workspaces, and then the sidebar stays as it is. */
+const shows = (path: string) => { const root = get().root?.path; return !!root && (root === sep(root) || inside(path, root)) }
+
 /** Expands every folder above `path` and selects it. */
 async function reveal(path: string) {
+  if (!shows(path)) return
   const root = get().root!.path, above: string[] = []
   for (let d = parentOf(path); d !== root && inside(d, root); d = parentOf(d)) above.push(d)
   set((s) => ({ expanded: new Set([...s.expanded, ...above]), selected: path }))
@@ -146,6 +162,7 @@ async function reveal(path: string) {
 /** Everything that refers to a path follows it to its new place. */
 async function follow(from: string, to: string) {
   relocate(from, to)
+  if (!shows(from)) return
   const at = (path: string) => rebase(path, from, to) ?? path
   set((s) => ({
     dirs: Object.fromEntries(Object.entries(s.dirs).map(([d, list]) => [at(d), at(d) === d ? list : list.map((e) => ({ ...e, path: at(e.path) }))])),
@@ -204,6 +221,7 @@ export async function moveEntry(path: string, parent: string): Promise<Entry> {
 export async function trashEntry(path: string) {
   await window.api.trashEntry(path)
   detach(path)
+  if (!shows(path)) return
   forget(path)
   set((s) => ({ selected: s.selected && inside(s.selected, path) ? null : s.selected, cut: s.cut && inside(s.cut, path) ? null : s.cut }))
   await load(parentOf(path))

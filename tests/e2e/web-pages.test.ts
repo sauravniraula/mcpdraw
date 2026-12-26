@@ -305,7 +305,7 @@ const refused = (code: string, message: string, status = 400): Answer => ({ stat
 test('an AI app is connected only by a deliberate click, to one workspace', async ({ cloud, page }) => {
   await cloud.goto(ASK)
   await expect(heading(page, 'Sign in')).toBeVisible()
-  await expect(page.getByText('Then you can connect the AI app.')).toBeVisible()
+  await expect(page.getByText('Then you can decide about the app that wants to connect.')).toBeVisible()
   // The whole request comes back after signing in.
   expect(new URL(page.url()).searchParams.get('next')).toBe(ASK)
   cloud.on['/sign-in/email'] = () => { cloud.me = person(); return { json: { token: 't', user } } }
@@ -314,16 +314,16 @@ test('an AI app is connected only by a deliberate click, to one workspace', asyn
   await page.getByLabel('Email').fill('mira@example.com')
   await page.getByLabel('Password').fill('long enough now')
   await page.keyboard.press('Enter')
-  await expect(heading(page, 'Connect this AI app?')).toBeVisible()
+  await expect(heading(page, 'Allow this app to use Openpleat?')).toBeVisible()
   expect(cloud.at()).toBe(ASK)
   expect(asked).toBe(ASK)
   const facts = page.locator('.facts')
   await expect(facts).toContainText('Claude <b>Code</b>')
-  await expect(facts).toContainText('Openpleat has not checked it.')
+  await expect(facts).toContainText('The app gave this name. It can’t be checked.')
   await expect(facts).toContainText('An app on this computer')
   await expect(page.getByText('mira@example.com')).toBeVisible()
 
-  const allow = page.getByRole('button', { name: 'Allow' }), deny = page.getByRole('button', { name: 'Deny' })
+  const allow = page.getByRole('button', { name: 'Allow', exact: true }), deny = page.getByRole('button', { name: 'Don’t allow' })
   await expect(allow).toBeDisabled()
   await expect(allow).toBeEnabled()
   await expect(deny).toBeFocused()
@@ -331,18 +331,28 @@ test('an AI app is connected only by a deliberate click, to one workspace', asyn
   expect(a.width).toBeCloseTo(b.width, 0)
 
   // As a viewer nothing but looking can be allowed.
-  const access = page.getByRole('group', { name: 'Access' }), edit = access.getByRole('button', { name: 'Can edit' }), view = access.getByRole('button', { name: 'Can only view' })
+  const edit = page.getByRole('radio', { name: 'Read and change' }), view = page.getByRole('radio', { name: 'Only read' }), can = page.locator('.allows')
   await expect(page.getByLabel('Workspace')).toHaveValue('w1')
-  await expect(edit).toHaveAttribute('aria-pressed', 'true')
-  await expect(access).toHaveAccessibleDescription(/change and delete documents and files in this workspace, as you can/)
+  await expect(edit).toBeChecked()
+  await expect(can).toContainText('Read, change and export everything in Studio, make new files, and put files in the trash')
+  await expect(can).toContainText('It can’t open your other workspaces, invite people or change your account.')
+  await shot(page, 'connect')
   await page.getByLabel('Workspace').selectOption('Client work')
   await expect(edit).toBeDisabled()
-  await expect(view).toHaveAttribute('aria-pressed', 'true')
+  await expect(view).toBeChecked()
+  await expect(page.getByRole('radiogroup', { name: 'Access' })).toHaveAccessibleDescription('You are a viewer in Client work, so the app can only read there.')
   await shot(page, 'connect-viewer')
-  await expect(access).toHaveAccessibleDescription(/^You can only view this workspace, so the app can’t do more\. .*change nothing/)
   await page.getByLabel('Workspace').selectOption('Studio')
-  await expect(edit).toHaveAttribute('aria-pressed', 'true')
-  await view.click()
+  await expect(edit).toBeChecked()
+  await edit.focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(view).toBeFocused()
+  await expect(can).toContainText('Read and export everything in Studio')
+  // Coming back to the page begins the wait again, so a click that was on its way answers nothing.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(allow).toBeDisabled()
+  await expect(allow).toBeEnabled()
+  await expect(view).toBeFocused()
 
   // The app answers without a page of its own, so this one stays.
   cloud.on['/mcp/decide'] = () => ({ json: { to: 'http://127.0.0.1:5123/callback?code=c1&state=a%2Bb' } })
@@ -355,6 +365,7 @@ test('an AI app is connected only by a deliberate click, to one workspace', asyn
   await expect.poll(() => back).toEqual(['http://127.0.0.1:5123/callback?code=c1&state=a%2Bb'])
   expect(cloud.sent('/mcp/decide')).toEqual([{ query: ASK.slice('/connect?'.length), allow: true, workspace: 'w1', access: 'read' }])
   await expect(page.getByRole('link', { name: 'Open Studio' })).toHaveAttribute('href', '/w/w1')
+  await expect(page.getByRole('link', { name: 'go back to it' })).toHaveAttribute('href', 'http://127.0.0.1:5123/callback?code=c1&state=a%2Bb')
 })
 
 test('an AI app is denied, and a website gets its answer', async ({ cloud, page }) => {
@@ -370,7 +381,7 @@ test('an AI app is denied, and a website gets its answer', async ({ cloud, page 
   await expect(page.locator('.facts')).toContainText('A website, not this computer')
   await expect(page.locator('.caution')).toContainText('and trust claude.ai')
   await expect(page.getByLabel('Workspace')).toHaveValue('w2')
-  await page.getByRole('button', { name: 'Deny' }).click()
+  await page.getByRole('button', { name: 'Don’t allow' }).click()
   await expect(heading(page, 'Claude')).toBeVisible()
   expect(page.url()).toBe('https://claude.ai/back?error=access_denied')
   expect(cloud.sent('/mcp/decide')).toEqual([{ query: site.slice('/connect?'.length), allow: false }])
@@ -378,24 +389,24 @@ test('an AI app is denied, and a website gets its answer', async ({ cloud, page 
   // Too many apps is said where it can be tried again. A request that is over has a page of its own.
   await cloud.goto(site)
   cloud.on['/mcp/decide'] = () => refused('too-many', 'You can have at most 20 connected apps. Disconnect one first.', 429)
-  await page.getByRole('button', { name: 'Allow' }).click()
+  await page.getByRole('button', { name: 'Allow', exact: true }).click()
   await expect(page.getByRole('alert')).toHaveText('You can have at most 20 connected apps. Disconnect one first.')
   cloud.on['/mcp/decide'] = () => refused('not-found', 'Openpleat does not know this app.', 404)
-  await page.getByRole('button', { name: 'Allow' }).click()
+  await page.getByRole('button', { name: 'Allow', exact: true }).click()
   await expect(heading(page, 'This request does not work')).toBeVisible()
-  await expect(page.getByText('Nothing was allowed.')).toBeVisible()
+  await expect(page.getByText('Openpleat does not know this app. Nothing was allowed.')).toBeVisible()
 
   // An address that runs something is never opened, whoever sent it.
   await cloud.goto(site)
   cloud.on['/mcp/decide'] = () => ({ json: { to: 'javascript:document.title="run"' } })
-  await page.getByRole('button', { name: 'Allow' }).click()
+  await page.getByRole('button', { name: 'Allow', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('can’t be opened')
 
   // An app with a scheme of its own opens, and the page stays.
   await cloud.goto(ASK.replace(encodeURIComponent('http://127.0.0.1:5123/callback'), encodeURIComponent('cursor://anysphere/back')))
   await expect(page.locator('.facts')).toContainText('An app on this computer')
   cloud.on['/mcp/decide'] = () => ({ json: { to: 'cursor://anysphere/back?error=access_denied' } })
-  await page.getByRole('button', { name: 'Deny' }).click()
+  await page.getByRole('button', { name: 'Don’t allow' }).click()
   await expect(heading(page, 'Nothing was allowed')).toBeVisible()
 })
 
@@ -404,14 +415,14 @@ test('a request that is not valid, and a server that is away, say so', async ({ 
   cloud.on['/mcp/request'] = () => refused('bad-request', 'The app did not say who it is.')
   await cloud.goto('/connect')
   await expect(heading(page, 'This request does not work')).toBeVisible()
-  await expect(page.getByText('The app did not say who it is.')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Allow' })).toHaveCount(0)
+  await expect(page.getByText('It is not complete, or it asks for something that Openpleat does not know. Nothing was allowed.')).toBeVisible()
+  await expect(page.getByRole('button', { name: /allow/i })).toHaveCount(0)
   cloud.on['/mcp/request'] = () => refused('unavailable', 'The server had a problem.', 503)
   await cloud.goto('/connect')
   await expect(heading(page, 'Openpleat could not be loaded')).toBeVisible()
   cloud.on['/mcp/request'] = () => ({ json: { name: 'Claude', host: 'claude.ai', local: false } })
   await page.getByRole('button', { name: 'Try again' }).click()
-  await expect(heading(page, 'Connect this AI app?')).toBeVisible()
+  await expect(heading(page, 'Allow this app to use Openpleat?')).toBeVisible()
   // Another account comes back to the same request.
   cloud.on['/sign-out'] = () => { cloud.me = null; return { json: { success: true } } }
   await cloud.goto(ASK)
@@ -572,37 +583,34 @@ test('the account: name, password, Google and devices', async ({ cloud }) => {
   await expect.poll(() => cloud.sent('/revoke-session')).toEqual([{ token: 't-s2' }])
 })
 
-test('the account lists AI apps, disconnects them after asking, and says how to connect one', async ({ cloud, page }) => {
+test('the account lists AI apps, disconnects them at once, and says how to connect one', async ({ cloud, page }) => {
   let list = [{ id: 'g1', name: 'Claude <b>Code</b>', host: '127.0.0.1', workspace: 'w1', access: 'edit', created: 1, used: Date.now() - 3 * 60 * 60_000 }, { id: 'g2', name: 'Cursor', host: 'cursor', workspace: 'w2', access: 'read', created: 1, used: null }]
   cloud.on['/mcp/apps'] = () => ({ json: list })
-  const apps = (await openAccount(cloud, ['credential'])).getByRole('region', { name: 'AI apps' })
-  await expect(apps.getByRole('listitem')).toHaveText([/Claude <b>Code<\/b>.*Studio, can edit, used 3 hours ago/, /Cursor.*Client work, can only view, not used yet/])
-  await apps.getByRole('button', { name: 'Disconnect Cursor' }).click()
-  await expect(apps.getByRole('button', { name: 'Disconnect now' })).toBeFocused()
+  const account = await openAccount(cloud, ['credential']), apps = account.getByRole('region', { name: 'Connected AI apps' })
+  await expect(apps.getByRole('listitem')).toHaveText([/Claude <b>Code<\/b>.*Studio, reads and changes\. Used 3 hours ago/, /Cursor.*Client work, only reads\. Not used yet/])
+  await apps.scrollIntoViewIfNeeded()
   await shot(page, 'apps')
-  await apps.getByRole('button', { name: 'Keep' }).click()
-  await expect(apps.getByRole('button', { name: 'Disconnect now' })).toHaveCount(0)
-  expect(cloud.calls.filter((c) => c.path.startsWith('/mcp/'))).toEqual([])
   // It was disconnected elsewhere meanwhile: the list is right again, and says why nothing was done.
   cloud.on['/mcp/apps/g2'] = () => { list = list.slice(0, 1); return refused('not-found', 'This app is not connected any more.', 404) }
-  await apps.getByRole('button', { name: 'Disconnect Cursor' }).click()
-  await apps.getByRole('button', { name: 'Disconnect now' }).click()
+  await apps.getByRole('button', { name: 'Disconnect Cursor from Client work' }).click()
   await expect(apps.getByRole('alert')).toHaveText('This app is not connected any more.')
   await expect(apps.getByRole('listitem')).toHaveCount(1)
 
   await apps.getByRole('button', { name: 'Connect an app' }).click()
-  await expect(apps.locator('.block code')).toHaveText(new RegExp(`claude mcp add --scope user .*--transport http .*openpleat ${cloud.url}/mcp`, 's'))
+  const steps = page.getByRole('dialog', { name: 'Connect an AI app' }), code = steps.locator('.block code')
+  await expect(code.first()).toHaveText(`${cloud.url}/mcp`)
+  await expect(code.last()).toHaveText(new RegExp(`claude mcp add --scope user .*--transport http .*openpleat ${cloud.url}/mcp`, 's'))
+  await shot(page, 'apps-steps')
+  await steps.getByRole('button', { name: 'Cursor' }).click()
+  expect(JSON.parse(await code.last().innerText())).toEqual({ mcpServers: { openpleat: { url: `${cloud.url}/mcp` } } })
+  await steps.getByRole('button', { name: 'Back' }).click()
   cloud.on['/mcp/apps/g1'] = () => { list = []; return { json: null } }
   await apps.getByRole('button', { name: /^Disconnect Claude/ }).click()
-  await apps.getByRole('button', { name: 'Disconnect now' }).click()
-  await expect(apps.getByRole('button', { name: /^Disconnect/ })).toHaveCount(0)
   // With none, the steps are there right away.
+  await expect(apps.locator('.block code').first()).toHaveText(`${cloud.url}/mcp`)
+  await expect(apps.getByRole('listitem').filter({ hasText: 'reads and changes' })).toHaveCount(0)
   await apps.scrollIntoViewIfNeeded()
   await shot(page, 'apps-none')
-  await apps.getByRole('button', { name: 'Cursor' }).click()
-  expect(JSON.parse(await apps.locator('.block code').innerText())).toEqual({ mcpServers: { openpleat: { url: `${cloud.url}/mcp` } } })
-  await apps.getByRole('button', { name: 'Another app' }).click()
-  await expect(apps.locator('.block code')).toHaveText(`${cloud.url}/mcp`)
 })
 
 test('an old session signs in again for its devices, and deleting needs the password', async ({ cloud, page }) => {
@@ -664,19 +672,26 @@ test('edits that can’t be saved are only given up on purpose', async ({ cloud,
   await page.locator('.cm-content').click()
   await page.keyboard.type('precious ')
   await expect(page.getByLabel('Unsaved changes')).toHaveCount(1)
+  // Another workspace takes nothing away, so nothing is asked.
+  await page.getByRole('option', { name: /Client work/ }).click()
+  await expect(page.getByRole('button', { name: 'Client work', exact: true })).toBeVisible()
+  await expect(page.locator('.cm-content')).toContainText('precious')
+  await expect(page.getByRole('tab', { selected: true })).toContainText('Studio')
   const go = async () => {
-    await page.getByRole('option', { name: /Client work/ }).click()
+    await page.getByRole('button', { name: /^Account:/ }).click()
+    await page.getByRole('menuitem', { name: 'Sign out' }).click()
   }
+  cloud.on['/sign-out'] = () => { cloud.me = null; return { json: { success: true } } }
   await go()
   const dialog = page.getByRole('dialog', { name: 'Some edits are not saved' })
   await expect(dialog.getByRole('button', { name: 'Stay here' })).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(dialog).toHaveCount(0)
-  expect(cloud.at()).toBe('/w/w1')
+  expect(cloud.at()).toBe('/w/w2')
   await expect(page.locator('.cm-content')).toContainText('precious')
   await go()
   await dialog.getByRole('button', { name: 'Leave without them' }).click()
-  await expect.poll(cloud.at).toBe('/w/w2')
+  await expect(heading(page, 'Sign in')).toBeVisible()
 })
 
 test('makes a workspace and signs out', async ({ cloud, page }) => {
@@ -716,7 +731,7 @@ test('pages fit a narrow screen in both themes', async ({ cloud, page }) => {
     }
     cloud.me = person()
     await cloud.goto(ASK)
-    await expect(heading(page, 'Connect this AI app?')).toBeVisible()
+    await expect(heading(page, 'Allow this app to use Openpleat?')).toBeVisible()
     expect(await page.locator('.gate').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true)
     await shot(page, `connect-narrow-${scheme}`)
     cloud.me = null
@@ -747,37 +762,47 @@ test('the workspaces are worked with from the keyboard and renamed in place', as
   expect(cloud.sent('/organization/update')).toEqual([{ data: { name: 'Harbour' }, organizationId: 'w1' }])
 })
 
-test('an AI app is allowed only by a deliberate click, and no more than the role allows', async ({ cloud, page }) => {
+test('leaving and deleting a workspace go on in another one, and the only owner hears why not', async ({ cloud, page }) => {
   cloud.me = person()
-  cloud.on['/connect/r1'] = () => ({ json: { name: 'Claude Code', redirect: 'http://127.0.0.1:51234/callback', access: 'write' } })
-  await cloud.goto('/connect?request=r1')
-  const allow = page.getByRole('button', { name: 'Allow', exact: true })
-  await expect(allow).toBeDisabled()
-  await expect(page.getByText('127.0.0.1:51234')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Don’t allow' })).toBeFocused()
-  await expect(page.getByRole('radio', { name: 'Read and change' })).toBeChecked()
-  await page.getByLabel('Workspace').selectOption('Client work')
-  await expect(page.getByRole('radio', { name: 'Read and change' })).toBeDisabled()
-  await expect(page.getByText('You are a viewer in Client work, so the app can only read there.')).toBeVisible()
-  await page.getByLabel('Workspace').selectOption('Studio')
-  await page.getByRole('radio', { name: 'Read and change' }).focus()
-  await page.keyboard.press('ArrowRight')
-  await expect(page.getByRole('radio', { name: 'Only read' })).toBeFocused()
-  await expect(page.getByText('Read and export everything in Studio')).toBeVisible()
-  cloud.on['/connect/r1'] = () => ({ json: { redirect: `${cloud.url}/connect?request=r1#back` } })
-  await allow.click()
-  await expect(heading(page, 'The app is connected')).toBeVisible()
-  expect(cloud.sent('/connect/r1')).toEqual([{ workspace: 'w1', access: 'read' }])
-})
+  cloud.files = [{ id: 'f1', workspace: 'w1', parent: null, name: 'Plan.md', kind: 'markdown', size: 7, version: 'v1', seq: 1, updated: Date.now(), updatedBy: 'u1', deleted: false }]
+  cloud.me.workspaces.push({ id: 'w3', name: 'Garden', role: 'owner' })
+  await cloud.goto('/w/w1/f/f1')
+  await expect(page.getByRole('tab', { name: 'Plan.md' })).toBeVisible()
+  await page.evaluate(() => { (window as { same?: boolean }).same = true })
+  const menu = async (name: string, item: string) => { await page.getByRole('option', { name }).click({ button: 'right' }); await page.getByRole('menuitem', { name: item }).click() }
 
-test('says when a request to connect came too late or is not valid', async ({ cloud, page }) => {
-  cloud.me = person()
-  await cloud.goto('/connect?request=gone')
-  await expect(heading(page, 'This request has expired')).toBeVisible()
-  cloud.on['/connect/odd'] = () => ({ status: 400, json: { error: { code: 'bad-request', message: 'x' } } })
-  await cloud.goto('/connect?request=odd')
-  await expect(heading(page, 'This request does not work')).toBeVisible()
-  cloud.me = null
-  await cloud.goto('/connect?request=r1')
-  await expect(page.getByText('Then you can decide about the app that wants to connect.')).toBeVisible()
+  await menu('Studio', 'Leave…')
+  const leave = page.getByRole('dialog', { name: 'Leave “Studio”' })
+  await expect(leave).toContainText('You lose access at once. What you made stays. To come back, you need a new invitation.')
+  cloud.on['/organization/leave'] = () => failure(400, 'YOU_CANNOT_LEAVE_THE_ORGANIZATION_AS_THE_ONLY_OWNER')
+  await leave.getByRole('button', { name: 'Leave workspace' }).click()
+  await expect(leave.getByRole('alert')).toHaveText('You are the only owner. Make someone else an owner first.')
+  await leave.getByRole('button', { name: 'Stay' }).click()
+
+  await menu('Client work', 'Leave…')
+  cloud.on['/organization/leave'] = (body) => { cloud.me!.workspaces = cloud.me!.workspaces.filter((w) => w.id !== body.organizationId); return { json: {} } }
+  await page.getByRole('button', { name: 'Leave workspace' }).click()
+  await expect(page.getByRole('option')).toHaveText(['Studio', 'Garden'])
+  await expect.poll(cloud.at).toBe('/w/w1/f/f1')
+
+  for (const name of ['Garden', 'Studio']) await page.getByRole('option', { name }).click()
+  await menu('Studio', 'Delete…')
+  const gone = page.getByRole('dialog', { name: 'Delete “Studio”' })
+  await gone.getByLabel('Type “Studio” to confirm').fill('studio')
+  await gone.getByRole('button', { name: 'Delete for good' }).click()
+  await expect(gone.getByRole('alert')).toHaveText('This is not the name of the workspace.')
+  cloud.on['/organization/delete'] = (body) => { cloud.me!.workspaces = cloud.me!.workspaces.filter((w) => w.id !== body.organizationId); return { json: {} } }
+  await gone.getByLabel('Type “Studio” to confirm').fill('Studio')
+  await gone.getByRole('button', { name: 'Delete for good' }).click()
+  // Its document goes along, and the page does not load again.
+  await expect(page.getByRole('option')).toHaveText(['Garden'])
+  await expect(page.getByRole('tab')).toHaveCount(0)
+  await expect.poll(cloud.at).toBe('/w/w3')
+  await expect(gone).toHaveCount(0)
+  expect(await page.evaluate(() => (window as { same?: boolean }).same)).toBe(true)
+  // On the way back, the one that is gone is passed over.
+  await page.goBack()
+  await page.goBack()
+  await expect.poll(cloud.at).toBe('/w/w3')
+  await expect(page.getByRole('option', { name: 'Garden' })).toHaveAttribute('aria-selected', 'true')
 })

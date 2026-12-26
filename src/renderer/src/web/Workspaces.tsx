@@ -1,25 +1,19 @@
-import type { Me } from '../../../shared/cloud'
 import { Dialog } from '../components/Dialog'
 import { toast } from '../lib/docs'
 import { connectSpaces, useSpaces } from '../lib/spaces'
+import { addWorkspace, choose, forgetWorkspace, nameWorkspace } from './membership'
 import { leave } from './CloudMenu'
 import { Field, Form } from './forms'
-import { ask, auth, createWorkspace, go, START } from './session'
+import { ask, auth, createWorkspace } from './session'
 
 /** The workspaces of the account in the sidebar, and the questions their menu asks. */
 
 export type Asked = { what: 'new' } | { what: 'people' | 'leave' | 'delete'; id: string }
 
-/** `at` is the workspace this page was loaded for. */
-export function connectAccount(me: Me, at: string, asked: (a: Asked) => void) {
-  useSpaces.setState({ list: me.workspaces.map(({ id, name, role }) => ({ id, name, role, kind: 'cloud' as const })), open: at })
+export function connectAccount(asked: (a: Asked) => void) {
   connectSpaces({
-    // Until `window.api` can change its workspace, the page is loaded again. The design keeps the page and its tabs.
-    open: (id) => { if (id !== useSpaces.getState().open) void leave(() => go(`/w/${id}`)) },
-    rename: async (id, name) => {
-      await ask(auth.organization.update({ data: { name }, organizationId: id }))
-      useSpaces.setState((s) => ({ list: s.list.map((w) => (w.id === id ? { ...w, name } : w)) }))
-    },
+    open: (id) => choose(id),
+    rename: async (id, name) => { await ask(auth.organization.update({ data: { name }, organizationId: id })); nameWorkspace(id, name) },
     newCloud: () => asked({ what: 'new' }),
     people: (id) => asked({ what: 'people', id }),
     leave: (id) => asked({ what: 'leave', id }),
@@ -28,7 +22,7 @@ export function connectAccount(me: Me, at: string, asked: (a: Asked) => void) {
       () => toast(`Link copied. It opens for people in ${useSpaces.getState().list.find((w) => w.id === id)?.name}.`),
       () => toast('The link could not be copied.', true)
     )
-  })
+  }, useSpaces.getState().of)
 }
 
 export function NewWorkspace({ onClose }: { onClose: () => void }) {
@@ -36,7 +30,7 @@ export function NewWorkspace({ onClose }: { onClose: () => void }) {
     <Dialog title="New workspace" className="short" onClose={onClose}>
       <div className="part">
         <p>For a team, a project or yourself. Only the people you invite can see what is in it.</p>
-        <Form button="Create workspace" busy="Creating…" back={{ label: 'Cancel', run: onClose }} submit={async ({ name }) => { const id = await createWorkspace(name); onClose(); await leave(() => go(`/w/${id}`)) }}>
+        <Form button="Create workspace" busy="Creating…" back={{ label: 'Cancel', run: onClose }} submit={async ({ name }) => { const id = await createWorkspace(name); addWorkspace({ id, name, role: 'owner' }); onClose(); choose(id) }}>
           <Field label="Name" name="name" maxLength={80} autoComplete="off" first />
         </Form>
       </div>
@@ -49,7 +43,7 @@ export function LeaveWorkspace({ id, name, onClose }: { id: string; name: string
     <Dialog title={`Leave “${name}”`} className="short" onClose={onClose}>
       <div className="part">
         <p>You lose access at once. What you made stays. To come back, you need a new invitation.</p>
-        <Form kind="danger" button="Leave workspace" busy="Leaving…" back={{ label: 'Stay', run: onClose }} submit={() => leave(async () => { await ask(auth.organization.leave({ organizationId: id })); await go(START) })} />
+        <Form kind="danger" button="Leave workspace" busy="Leaving…" back={{ label: 'Stay', run: onClose }} submit={() => leave(async () => { await ask(auth.organization.leave({ organizationId: id })); onClose(); forgetWorkspace(id) }, id)} />
       </div>
     </Dialog>
   )
@@ -63,7 +57,8 @@ export function DeleteWorkspace({ id, name, onClose }: { id: string; name: strin
         <Form kind="danger" button="Delete for good" busy="Deleting…" back={{ label: 'Keep it', run: onClose }} submit={async ({ confirm }) => {
           if (confirm !== name) throw new Error('This is not the name of the workspace.')
           await ask(auth.organization.delete({ organizationId: id }))
-          await go(START)
+          onClose()
+          forgetWorkspace(id)
         }}>
           <Field label={`Type “${name}” to confirm`} name="confirm" autoComplete="off" spellCheck={false} first />
         </Form>

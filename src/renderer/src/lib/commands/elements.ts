@@ -245,16 +245,16 @@ function reword<E extends Extract<El, { text: string }>>(e: E, next: E, f: Field
 }
 
 /** A font that is not here would show as another one without anyone noticing. Keeping what an element has is always fine. */
-export function fontFor(name: string, at: string): string | undefined {
+export function fontFor(name: string, at: string, space?: string | null): string | undefined {
   const font = readFont(name)
   if (!font || !useFonts.getState().system.length) return font
-  const known = knownFont(font)
+  const known = knownFont(font, space)
   if (!known) throw new Error(`${at}: "${font}" is not available. list_fonts has the names, and change_fonts can add one from Google Fonts or a file.`)
   return known
 }
 
-/** Applies checked fields to an element. Text keeps its measured height. */
-export function change(e: El, f: Fields, at: string, find: Find): El {
+/** Applies checked fields to an element. Text keeps its measured height. `space` is the workspace whose fonts there are. */
+export function change(e: El, f: Fields, at: string, find: Find, space?: string | null): El {
   const type = typeOf(e)
   checkFields(type, f, at)
   const n: Record<string, unknown> = { ...e }
@@ -274,7 +274,7 @@ export function change(e: El, f: Fields, at: string, find: Find): El {
   if (f.max_lines !== undefined) n.maxLines = f.max_lines || undefined
   if (f.hide_title !== undefined) n.hideTitle = f.hide_title || undefined
   // A font that the board names is used even where it is missing.
-  if (f.font !== undefined) n.font = f.refs?.font ? readFont(f.font) : fontFor(f.font, at2(at, 'font'))
+  if (f.font !== undefined) n.font = f.refs?.font ? readFont(f.font) : fontFor(f.font, at2(at, 'font'), space)
   put('fill', f.fill); put('stroke', f.stroke); put('dash', f.dash); put('cap', f.cap); put('join', f.join); put('radius', f.radius)
   n.refs = followed(e, f)
   if (f.clip_content !== undefined) n.clip = f.clip_content || undefined
@@ -379,7 +379,7 @@ export async function load(type: string, f: Given, at: string): Promise<Loaded> 
 }
 
 /** A new element with the same defaults as the toolbar, then the given fields. */
-export function build(f: NewElement, got: Loaded, style: Style, at: string, find: Find): El {
+export function build(f: NewElement, got: Loaded, style: Style, at: string, find: Find, space?: string | null): El {
   const base = { id: uid(), x: 0, y: 0, w: 0, h: 0, rotation: 0, opacity: 1 }
   const words = { text: '', fontSize: 16, color: '#1f2430' }
   const need = (k: 'text' | 'points' | 'from' | 'to') => { if (f[k] === undefined && !(k === 'text' && f.text_runs)) throw new Error(`${at2(at, k)} is required for type ${f.type}.`) }
@@ -406,7 +406,7 @@ export function build(f: NewElement, got: Loaded, style: Style, at: string, find
     case 'markdown': case 'html': el = makeDoc(f.type, base, got.name); break
     default: el = { ...base, ...style, ...words, type: 'shape', shape: SHAPE_OF[f.type], radius: f.type === 'rectangle' ? 6 : 0, align: 'center', w: 140, h: 100 }
   }
-  el = change(el, fields, at, find)
+  el = change(el, fields, at, find, space)
   if (el.type === 'image' && f.image_fit === 'crop' && !f.crop && got.size) el = { ...el, crop: cropFor(el, got.size) }
   const room = f.height === undefined ? textRoom(el) : null
   return room ? { ...el, h: Math.max(el.h, Math.ceil(room * (el.type === 'shape' ? SPARE[el.shape] : 1))) } : el

@@ -1,9 +1,10 @@
 import { useEffect, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { canManage, type Me } from '../../../shared/cloud'
+import type { Me } from '../../../shared/cloud'
 import type { Cloud } from '../App'
 import { useTheme } from '../lib/theme'
-import { Connect, Device, Invite, NotFound, Reset, SignedIn, SignIn, SignUp, Unreachable, type PageProps } from './pages'
+import { Device, Invite, NotFound, Reset, SignedIn, SignIn, SignUp, Unreachable, type PageProps } from './pages'
+import { Connect } from './Connect'
 import { config, go, LAST, samePage, START, whoAmI, withNext } from './session'
 import './web.css'
 
@@ -62,19 +63,21 @@ export async function startWeb(): Promise<Cloud | null> {
   const workspace = asked ? me.workspaces.find((w) => w.id === asked) : (me.workspaces.find((w) => w.id === last) ?? me.workspaces[0])
   // Everyone has one, so without `asked` there always is a first.
   if (!workspace) return show(<NotFound me={me} workspace next={path} />)
-  localStorage.setItem(LAST, workspace.id)
+  // A document of another workspace can be in front, and then the address is that of the document. A page that is loaded again knows both.
+  const kept = (history.state as { space?: string } | null)?.space, open = me.workspaces.find((w) => w.id === kept) ?? workspace
+  localStorage.setItem(LAST, open.id)
 
   // The account dialog sends people to Google, and they come back here with how it went.
   const account = url.searchParams.has('account') ? { error: url.searchParams.get('error') } : null
-  if (!asked || account) history.replaceState(null, '', asked ? path : `/w/${workspace.id}`)
+  if (!asked || account) history.replaceState(history.state, '', asked ? path : `/w/${workspace.id}`)
 
   const [{ createWebApi }, { CloudMenu }, { ShareButton, openShare }, { AppsButton }] = await Promise.all([import('./api'), import('./CloudMenu'), import('./Share'), import('./AiApps')])
-  window.api = createWebApi({ user: me.user, workspace })
+  window.api = createWebApi({ user: me.user, workspaces: me.workspaces, open: open.id })
   return {
-    menu: <CloudMenu me={me} workspace={workspace} offer={offer} account={account} />,
-    apps: <AppsButton workspace={workspace} onAccount={() => window.dispatchEvent(new Event('openpleat:apps'))} />,
+    menu: <CloudMenu me={me} offer={offer} account={account} />,
+    apps: <AppsButton onAccount={() => window.dispatchEvent(new Event('openpleat:apps'))} />,
     share: (path) => <ShareButton path={path} />,
     openShare,
-    invite: canManage(workspace.role) ? () => window.dispatchEvent(new Event('openpleat:people')) : undefined
+    invite: () => window.dispatchEvent(new Event('openpleat:people'))
   }
 }

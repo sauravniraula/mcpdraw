@@ -26,6 +26,8 @@ export interface RenderRequest {
   transparent?: boolean
   /** File whose folder relative assets resolve against. */
   basePath?: string | null
+  /** The workspace of the document, when it has no file that says so. */
+  space?: string
 }
 
 export type MenuCommand =
@@ -77,9 +79,12 @@ export interface AddedFont {
   source: 'file' | 'google'
   /** One file for each weight and slant. A variable font covers a range of weights. */
   faces: { file: string; from: number; to: number; italic: boolean }[]
+  /** On the web, the workspace that has it. */
+  space?: string
 }
 export interface GoogleFont { family: string; category: string }
 
+/** `space` is the id of a workspace. Only the web has several at once, and there it says for which one something is done; left out, it is the chosen one. */
 export interface Api {
   openDialog(): Promise<OpenedFile[]>
   /** Reads a file the user dropped on the window. */
@@ -89,15 +94,15 @@ export interface Api {
    * `version` is what the document was opened from, `taken` the files open in other tabs, which may not be saved over.
    * `quiet` never shows a dialog: it fails where a person would have to decide, such as when another program changed the file.
    */
-  save(args: { path: string | null; name: string; kind: DocKind; content: string; version?: string; taken?: string[]; choose: boolean; quiet?: boolean }): Promise<{ path: string; name: string; version?: string } | null>
+  save(args: { path: string | null; name: string; kind: DocKind; content: string; version?: string; taken?: string[]; choose: boolean; quiet?: boolean; space?: string }): Promise<{ path: string; name: string; version?: string } | null>
   /** Registers HTML for an isolated preview and returns its URL. */
-  setPreview(id: string, html: string, basePath: string | null): Promise<string>
+  setPreview(id: string, html: string, basePath: string | null, space?: string): Promise<string>
   dropPreview(id: string): void
   /** Converts the app's own SVG without a browser. */
-  svgToPng(svg: string, scale?: number): Promise<Uint8Array>
-  svgToPdf(svg: string): Promise<Uint8Array>
+  svgToPng(svg: string, scale?: number, space?: string): Promise<Uint8Array>
+  svgToPdf(svg: string, space?: string): Promise<Uint8Array>
   /** A4 pages from one tall SVG. `breaks` are the y offsets where a page may end; each page takes as much as fits. */
-  svgToPdfPages(svg: string, breaks: number[]): Promise<Uint8Array>
+  svgToPdfPages(svg: string, breaks: number[], space?: string): Promise<Uint8Array>
   /** Renders arbitrary HTML in a hidden, isolated web view. */
   renderPng(req: RenderRequest): Promise<Uint8Array>
   renderPdf(req: RenderRequest): Promise<Uint8Array>
@@ -121,12 +126,12 @@ export interface Api {
   /** The bytes of a face of an added font. */
   fontFile(file: string): Promise<Uint8Array>
   /** Asks for font files and returns the families that were added. */
-  fontImport(): Promise<string[]>
-  fontRemove(family: string): Promise<void>
+  fontImport(space?: string): Promise<string[]>
+  fontRemove(family: string, space?: string): Promise<void>
   /** Families of Google Fonts, most used first. */
   fontCatalog(): Promise<GoogleFont[]>
   /** Downloads a family from Google Fonts and returns its exact name. */
-  fontGoogle(family: string): Promise<string>
+  fontGoogle(family: string, space?: string): Promise<string>
   /** Newest first, without files that no longer exist. */
   recentFiles(): Promise<RecentFile[]>
   /** Puts an open document at the top and returns the new list. */
@@ -184,8 +189,9 @@ export interface Api {
 
   /** Absent in the desktop app. */
   web?: {
-    workspace: CloudWorkspace
     user: CloudUser
+    /** A workspace of the person, and what its paths start with. Null for one they are not in. */
+    at(space: string): { workspace: CloudWorkspace; root: string } | null
     /** How to join the room of a document. Null when it has none, such as a file that is no longer there. */
     live(path: string): Promise<LiveRoom | null>
   }

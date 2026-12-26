@@ -38,7 +38,7 @@ async function answer(address: string, init: RequestInit = {}): Promise<Response
   if (method === 'GET') return new Response(content.get(f.id)!.slice(), { headers: { etag: `"${f.version}"` } })
   return new Headers(init.headers).get('if-match') === `"${f.version}"` ? Response.json(put(f.name, await body(), f.parent, f.id)) : fail('conflict', 412, f)
 }
-const start = (role: Role = 'member') => { api = createWebApi({ user: { id: 'u1', name: 'Ada', email: 'a@x.test', image: null }, workspace: { id: 'w1', name: 'Studio', role } }) }
+const start = (role: Role = 'member') => { api = createWebApi({ user: { id: 'u1', name: 'Ada', email: 'a@x.test', image: null }, workspaces: [{ id: 'w1', name: 'Studio', role }], open: 'w1' }) }
 
 beforeEach(() => {
   files.clear()
@@ -80,14 +80,14 @@ describe('opening and reading', () => {
   it('asks for the files again only after a while', async () => {
     await api.library()
     log = []
-    await upToDate()
+    await upToDate('w1')
     expect(log).toEqual([])
     vi.useFakeTimers({ now: Date.now() + 16_000 })
-    try { await Promise.all([upToDate(), upToDate()]) } finally { vi.useRealTimers() }
+    try { await Promise.all([upToDate('w1'), upToDate('w1')]) } finally { vi.useRealTimers() }
     expect(log).toEqual(['GET /changes'])
     vi.stubGlobal('fetch', async () => { throw new TypeError('offline') })
     vi.useFakeTimers({ now: Date.now() + 40_000 })
-    try { await upToDate() } finally { vi.useRealTimers() }
+    try { await upToDate('w1') } finally { vi.useRealTimers() }
   })
 })
 

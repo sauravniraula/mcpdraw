@@ -8,11 +8,11 @@ vi.mock('dompurify', () => ({ default: { addHook() {}, sanitize: (s: string) => 
 
 /** What the server lists for the web version. `npm run tools` runs this file and writes cloud/src/tools.json. */
 
-let all: Command[], tools: McpToolInfo[], run: (name: string, args: unknown) => Promise<unknown>
-const api = { setDirty: () => {} } as { web?: { workspace: CloudWorkspace } }
+let all: Command[], tools: McpToolInfo[], run: (name: string, args: unknown, space?: string) => Promise<unknown>
+const api = { setDirty: () => {} } as { web?: { at: (id: string) => { workspace: CloudWorkspace; root: string } | null } }
 beforeAll(async () => {
   // The commands belong to the page, which looks at a few things of the browser while it loads.
-  const element = { dataset: {}, style: { setProperty() {} } }
+  const element = { dataset: {}, style: { setProperty() {}, removeProperty() {} } }
   vi.stubGlobal('localStorage', { getItem: () => null, setItem() {} })
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {} }))
   vi.stubGlobal('document', Object.assign(new EventTarget(), { documentElement: element, createElement: () => element }))
@@ -22,7 +22,7 @@ beforeAll(async () => {
   tools = m.webTools()
   run = m.runCommand
 })
-const on = (role: CloudWorkspace['role']) => { api.web = { workspace: { id: 'w1', name: 'Studio', role } } }
+const on = (role: CloudWorkspace['role']) => { api.web = { at: () => ({ workspace: { id: 'w1', name: 'Studio', role }, root: '/Studio' }) } }
 
 describe('the tools of the web version', () => {
   it('are those the server lists. Run `npm run tools` after changing a command', async () => {
@@ -48,16 +48,16 @@ describe('the tools of the web version', () => {
     const change = tools.find((t) => t.name === 'change_files')!.inputSchema as Schema
     expect(change.properties!.action.enum).toEqual(['create_file', 'create_folder', 'rename', 'move', 'trash'])
     on('member')
-    await expect(run('change_files', { action: 'reveal', path: '/Studio/a.md' })).rejects.toThrow('action must be one of create_file, create_folder, rename, move, trash')
-    await expect(run('sync_now', {})).rejects.toThrow('There is no command named "sync_now".')
+    await expect(run('change_files', { action: 'reveal', path: '/Studio/a.md' }, 'w1')).rejects.toThrow('action must be one of create_file, create_folder, rename, move, trash')
+    await expect(run('sync_now', {}, 'w1')).rejects.toThrow('There is no command named "sync_now".')
     delete api.web
     await expect(run('change_files', { action: 'reveal', path: '/Studio/a.md' })).rejects.toThrow('The library is not available')
   })
 
   it('refuse a viewer everything that is not only looking, before anything happens', async () => {
     on('viewer')
-    for (const t of tools.filter((t) => !t.look)) await expect(run(t.name, {}), t.name).rejects.toThrow(`The person can only view "Studio", so ${t.name} does not work here.`)
-    expect(await run('get_status', {})).toMatchObject({ documents: [], read_only: true })
+    for (const t of tools.filter((t) => !t.look)) await expect(run(t.name, {}, 'w1'), t.name).rejects.toThrow(`The person can only view "Studio", so ${t.name} does not work here.`)
+    expect(await run('get_status', {}, 'w1')).toMatchObject({ documents: [], read_only: true })
     delete api.web
     expect(await run('get_status', {})).toHaveProperty('auto_save')
   })

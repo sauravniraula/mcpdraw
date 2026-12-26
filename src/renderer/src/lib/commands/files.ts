@@ -1,13 +1,13 @@
-import { useDocs } from '../docs'
 import { sent } from '../live'
 import { showPanel, usePanels, visible } from '../panels'
 import { createEntry, moveEntry, rebase, renameEntry, setLibrary, toggleSidebar, trashEntry, useWorkspace } from '../workspace'
 import { absolutePath, choice, command, flag, integer, object, READS, text, type Command } from './schema'
+import type { Scope } from './scope'
 
 const NEEDS: Record<string, ('name' | 'to')[]> = { create_file: ['name'], create_folder: ['name'], rename: ['name'], move: ['to'], trash: [], reveal: [] }
 
-function root() {
-  const open = useWorkspace.getState().root
+function root(scope: Scope) {
+  const open = scope.library()
   if (!open) throw new Error('The library is not available. The person can see why in the sidebar.')
   return open
 }
@@ -35,8 +35,8 @@ export const fileCommands: Command[] = [
 
   command<{ path?: string; offset?: number; limit?: number }>('list_folder', 'Lists the files and folders directly inside the library, where the person keeps documents, or inside a folder of it. kind is folder, markdown, html, canvas (a board) or other.',
     object({ path: absolutePath('Folder inside the library. Leave out for the library itself.'), offset: integer('Entries to skip; use next_offset from the last page.', 0, 1e9), limit: integer('Page size, default 200.', 1, 1000) }),
-    async (a) => {
-      const path = a.path ?? root().path, offset = a.offset ?? 0, limit = a.limit ?? 200
+    async (a, scope) => {
+      const path = a.path ?? root(scope).path, offset = a.offset ?? 0, limit = a.limit ?? 200
       // The system promises no order, and pages must not overlap.
       const all = (await window.api.listDir(path)).sort((p, q) => Number(q.kind === 'folder') - Number(p.kind === 'folder') || (p.name < q.name ? -1 : 1))
       return { path, total: all.length, entries: all.slice(offset, offset + limit), next_offset: offset + limit < all.length ? offset + limit : null }
@@ -44,8 +44,8 @@ export const fileCommands: Command[] = [
 
   command<{ action: string; path: string; name?: string; to?: string }>('change_files', 'Creates, renames, moves, trashes or reveals one file or folder in the library. create_file and create_folder make "name" inside the folder "path"; a new document also opens in a tab. Never replaces an existing file. trash uses the system trash; a tab with unsaved changes stays open without a file. Open tabs follow a renamed or moved file. reveal shows the file to the person in Finder or the file manager and changes nothing. undo_redo does not cover files.',
     changes(Object.keys(NEEDS)),
-    async (a) => {
-      root()
+    async (a, scope) => {
+      root(scope)
       const needs = NEEDS[a.action]
       for (const k of ['name', 'to'] as const) if ((a[k] !== undefined) !== needs.includes(k)) throw new Error(needs.includes(k) ? `${k} is required for action ${a.action}.` : `${k} does not apply to action ${a.action}.`)
       switch (a.action) {
@@ -55,7 +55,7 @@ export const fileCommands: Command[] = [
         case 'reveal': await window.api.revealEntry(a.path); return { revealed: a.path }
         default:
           // What was changed a moment ago is on its way to the others, and no reason to keep a tab.
-          await Promise.all(useDocs.getState().docs.map((d) => d.path && rebase(d.path, a.path, a.path) !== null && sent(d.id)))
+          await Promise.all(scope.docs().map((d) => d.path && rebase(d.path, a.path, a.path) !== null && sent(d.id)))
           await trashEntry(a.path)
           return { trashed: a.path }
       }
