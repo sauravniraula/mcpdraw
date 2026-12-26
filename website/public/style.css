@@ -3,7 +3,7 @@
 
 :root {
   --paper: #f1f1f1; --ink: #0d0d0d; --muted: #595959; --line: #0d0d0d24;
-  --on-ink: #f5f5f5; --on-ink-muted: #ababab; --on-ink-line: #ffffff2b;
+  --on-ink: #f5f5f5; --sheet: #fff;
   --edge: max(24px, calc((100vw - 1280px) / 2));
   --gap: clamp(72px, 10vw, 144px);
 }
@@ -30,7 +30,7 @@ strong { font-weight: 650; }
 .button + small { margin-top: 14px; }
 
 /* Hero: the headline, then the app itself. The colour comes from what is on the board. */
-.hero { background: var(--ink); color: var(--on-ink); overflow-x: clip; }
+.hero { padding-bottom: var(--gap); overflow-x: clip; }
 .bar { height: 76px; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 0 var(--edge); }
 .bar img { height: 26px; width: auto; }
 .bar nav { display: flex; gap: 4px; margin-right: -12px; white-space: nowrap; }
@@ -41,11 +41,9 @@ strong { font-weight: 650; }
 .hero h1 { font-size: clamp(42px, 4.45vw, 64px); }
 .hero-text p { max-width: 34em; font-size: clamp(17px, 1.4vw, 20px); line-height: 1.5; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
-.hero small { margin-top: 14px; color: var(--on-ink-muted); }
-.button.light { background: var(--on-ink); color: var(--ink); }
-.button.light:hover { background: #fff; }
-.button.line { background: none; color: inherit; box-shadow: inset 0 0 0 1px #ffffff66; }
-.button.line:hover { background: #ffffff1f; }
+.hero small { margin-top: 14px; }
+.button.line { background: none; color: inherit; box-shadow: inset 0 0 0 1px #0d0d0d66; }
+.button.line:hover { background: #0d0d0d12; }
 .shot { position: relative; margin: 0 var(--edge); }
 .shot .window { display: block; }
 /* Others on the board, as the app shows them. */
@@ -56,16 +54,16 @@ strong { font-weight: 650; }
 .jonas { --who: #1d5fd1; --x: 73.5%; --y: 85%; }
 
 /* Canvas: a closer look at the same board */
-.canvas { background: var(--ink); color: var(--on-ink); padding: var(--gap) var(--edge); }
+.canvas { background: var(--sheet); padding: var(--gap) var(--edge); }
 .intro { display: grid; grid-template-columns: 1.1fr 1fr; gap: 24px 64px; align-items: end; margin-bottom: 56px; }
-.intro p, .ai p { color: var(--on-ink-muted); }
+.intro p, .ai p { color: var(--muted); }
 .window { border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 1px #00000026, 0 40px 80px -40px #0000008c; background: #ececec; }
 .window.dark { background: #161616; }
 .window img { width: 100%; }
 .spec { margin-top: 56px; }
-.spec div { display: grid; grid-template-columns: 1fr 3fr; gap: 24px; padding: 22px 0; border-top: 1px solid var(--on-ink-line); }
+.spec div { display: grid; grid-template-columns: 1fr 3fr; gap: 24px; padding: 22px 0; border-top: 1px solid var(--line); }
 .spec dt { font-weight: 650; }
-.spec dd { max-width: 44em; color: var(--on-ink-muted); }
+.spec dd { max-width: 44em; color: var(--muted); }
 
 /* Documents: pictures run off the page, as the page in the logo does */
 .documents { padding: var(--gap) 0; overflow: clip; }
@@ -79,13 +77,13 @@ strong { font-weight: 650; }
 .files p + p { margin-top: 18px; }
 
 /* AI apps */
-.ai { display: grid; grid-template-columns: 1fr 1fr; gap: 48px 80px; background: var(--ink); color: var(--on-ink); padding: var(--gap) var(--edge); }
+.ai { display: grid; grid-template-columns: 1fr 1fr; gap: 48px 80px; background: var(--sheet); padding: var(--gap) var(--edge); }
 .ai > * { min-width: 0; }
 .ai p { margin-top: 20px; }
 .ai ol { padding: 0; list-style: none; counter-reset: step; }
-.ai li { counter-increment: step; display: grid; grid-template-columns: 40px minmax(0, 1fr); padding: 22px 0; border-top: 1px solid var(--on-ink-line); }
+.ai li { counter-increment: step; display: grid; grid-template-columns: 40px minmax(0, 1fr); padding: 22px 0; border-top: 1px solid var(--line); }
 .ai li::before { content: counter(step); font-weight: 650; }
-.ai pre { grid-column: 2; margin: 14px 0 0; padding: 14px 16px; border-radius: 8px; background: #ffffff17; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai pre { grid-column: 2; margin: 14px 0 0; padding: 14px 16px; border-radius: 8px; background: var(--paper); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* An option is not split at its dashes. */
 .ai pre span { white-space: nowrap; }
 

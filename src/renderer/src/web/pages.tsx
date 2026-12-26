@@ -19,7 +19,7 @@ export function Page({ title, lead, children }: { title: string; lead?: ReactNod
   return (
     <main className="gate">
       <div className="gate-sheet">
-        <Mark size={36} />
+        <a className="gate-home" href="/" aria-label={`${APP_NAME}, start page`} title="Start page"><Mark size={36} /></a>
         <h1>{title}</h1>
         {lead && <p className="gate-lead">{lead}</p>}
         {children}
