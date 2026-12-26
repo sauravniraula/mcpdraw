@@ -9,7 +9,7 @@ import { kindFromName } from '../../src/shared/api'
 import type { SyncStatus } from '../../src/shared/cloud'
 
 /** A workspace as the core describes it. A local one unless something else is said. */
-export const space = (more: Partial<SpaceInfo> & { id: string; name: string }): SpaceInfo => ({ kind: 'local', folder: null, cloud: null, role: null, away: false, out: false, gone: false, state: null, copies: 0, moving: null, ...more })
+export const space = (more: Partial<SpaceInfo> & { id: string; name: string }): SpaceInfo => ({ kind: 'local', folder: null, cloud: null, role: null, away: false, out: false, gone: false, state: null, copies: 0, moving: null, place: more.folder ?? null, outside: false, ...more })
 
 const versionOf = (path: string) => createHash('sha1').update(readFileSync(path)).digest('hex')
 
@@ -61,6 +61,8 @@ export class Harness {
   unsent = 0
   /** The answer to removing a workspace. */
   removeAnswer = true
+  /** The next answer to another folder for a local workspace: the one picked, null for one in the library, and whether to move the files. Without one it is cancelled. */
+  nextFolder: { path: string | null; move: boolean } | null = null
   /** Holds back the answer to a download or upload, to see what shows meanwhile. */
   beforeSpace: () => unknown = () => {}
   /** Every folder listing the page asked for, newest last. */
@@ -118,13 +120,13 @@ export class Harness {
     const change = (path: string | null, move: boolean) => {
       const from = this.library!, to = path ?? this.defaultLibrary!
       mkdirSync(to, { recursive: true })
-      const others = this.spaces.flatMap((s) => (s.folder ? [basename(s.folder)] : []))
+      const others = this.spaces.flatMap((s) => (s.folder && !s.outside ? [basename(s.folder)] : []))
       const names = move ? readdirSync(from) : others, taken = names.find((n) => existsSync(join(to, n)))
       if (taken) throw new Error(`The new folder already has something named “${taken}”, so nothing was moved.`)
       names.forEach((n) => renameSync(join(from, n), join(to, n)))
       this.defaultLibrary = path ? (this.defaultLibrary ?? from) : null
       this.library = to
-      this.spaces = this.spaces.map((s) => (s.folder ? { ...s, folder: join(to, basename(s.folder)) } : s))
+      this.spaces = this.spaces.map((s) => { const folder = s.folder && !s.outside ? join(to, basename(s.folder)) : s.folder; return { ...s, folder, place: folder } })
       return { moved: move ? from : null, library: info() }
     }
     const calls: Record<string, (...a: never[]) => unknown> = {
@@ -250,14 +252,25 @@ export class Harness {
           case 'rename': {
             const s = this.space(id!)
             if (id === 'mine') { this.mine = more as string; return }
-            if (s.kind === 'local' && s.folder) { const to = join(dirname(s.folder), more as string); renameSync(s.folder, to); put({ folder: to }) }
+            if (s.kind === 'local' && s.folder && !s.outside) { const to = join(dirname(s.folder), more as string); renameSync(s.folder, to); put({ folder: to, place: to }) }
             return put({ name: more as string })
           }
           case 'makeCloud': {
+            const s = this.space(id!)
+            if (s.outside) { const to = folder(s.name); readdirSync(s.folder!).forEach((n) => renameSync(join(s.folder!, n), join(to, n))); put({ folder: to, place: to, outside: false }) }
             if (id !== 'mine') { put({ kind: 'cloud', cloud: `c-${id}`, role: 'owner' }); return { id, moved: [] } }
             const own = readdirSync(this.library!).filter((n) => !this.spaces.some((s) => s.folder === join(this.library!, n))), to = folder(this.mine)
             this.spaces.push(space({ id: made, name: this.mine, kind: 'cloud', cloud: `c-${made}`, role: 'owner', folder: to }))
             return { id: made, moved: own.map((n) => { const step = { from: join(this.library!, n), to: join(to, n) }; renameSync(step.from, step.to); return step }) }
+          }
+          case 'changeFolder': {
+            const next = this.nextFolder, s = this.space(id!), to = next && (next.path ?? folder(s.name))
+            if (!to) return null
+            if (next.move) readdirSync(s.folder!).forEach((n) => renameSync(join(s.folder!, n), join(to, n)))
+            put({ folder: to, place: to, outside: !!next.path, gone: false })
+            // The core tells the page before it answers.
+            await this.emit('spaces', this.spaceList())
+            return { moved: next.move }
           }
           case 'createCloud': this.spaces.push(space({ id: made, name: id!, kind: 'cloud', cloud: `c-${made}`, role: 'owner', folder: folder(id!) })); return made
           case 'download': { const s = this.space(id!); this.spaces = this.spaces.map((x) => (x.id === id ? { ...x, id: made, away: false, folder: folder(s.name) } : x)); return made }
@@ -350,7 +363,7 @@ export class Harness {
           mcpSetPort: (port: number) => native('mcp', { port }), mcpDisconnect: (disconnect: string) => native('mcp', { disconnect }),
           onMcpStatus: on('mcp-status'), onMcpApproval: on('mcp-approval'), mcpApprovalReply: (r: unknown) => native('mcpApprovalReply', r),
           spaces: {
-            ...Object.fromEntries(['list', 'create', 'rename', 'measure', 'makeCloud', 'createCloud', 'download', 'unsent', 'keepLocal', 'remove', 'browse'].map((name) => [name, (...a: unknown[]) => native('spaces', name, ...a)])),
+            ...Object.fromEntries(['list', 'create', 'rename', 'changeFolder', 'measure', 'makeCloud', 'createCloud', 'download', 'unsent', 'keepLocal', 'remove', 'browse'].map((name) => [name, (...a: unknown[]) => native('spaces', name, ...a)])),
             onList: on('spaces')
           },
           ...(localStorage.getItem('e2e-sync') && { sync: {

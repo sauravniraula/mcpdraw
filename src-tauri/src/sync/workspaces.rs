@@ -26,8 +26,12 @@ pub struct Space {
     pub(super) away: bool,
     /// Its account is not signed in, so it is not synced.
     pub(super) out: bool,
-    /// The folder is not in the library any more.
+    /// The folder is not where it was any more.
     pub(super) gone: bool,
+    /// Where the folder of a local one is, or was last. None for the library.
+    pub(super) place: Option<PathBuf>,
+    /// The person chose that folder, outside the library.
+    pub(super) outside: bool,
     pub(super) state: Option<&'static str>,
     pub(super) copies: usize,
     pub(super) moving: Option<First>,
@@ -57,9 +61,9 @@ struct LetGo {
     folder: Option<Folder>,
 }
 
-const GONE: &str = "Its folder is not in your library any more.";
+pub(super) const GONE: &str = "Its folder can’t be found.";
 const OFFLINE: &str = "The cloud can’t be reached. Nothing was changed, so try again when you are connected.";
-const UNKNOWN: &str = "There is no such workspace.";
+pub(super) const UNKNOWN: &str = "There is no such workspace.";
 
 /// Why the cloud did not make or rename a workspace, in our words.
 fn refusal(e: Failure) -> String {
@@ -98,8 +102,9 @@ impl Core {
         };
         let mut all = vec![Space { id: MINE.into(), name: store.book.name().into(), kind: "local", folder: library.clone(), ..Space::default() }];
         for l in &mut store.book.local {
-            let folder = find(&mut l.path, &l.mark);
-            all.push(Space { id: l.mark.clone(), name: l.name.clone(), kind: "local", gone: library.is_some() && folder.is_none(), folder, path: l.path.clone(), ..Space::default() });
+            let (folder, outside) = if l.at.is_some() { (l.find(None), true) } else { (find(&mut l.path, &l.mark), false) };
+            let gone = (outside || library.is_some()) && folder.is_none();
+            all.push(Space { id: l.mark.clone(), name: l.name.clone(), kind: "local", gone, folder, path: l.path.clone(), place: l.place(library.as_deref()), outside, ..Space::default() });
         }
         let (current, offline) = (store.saved.user.as_ref().map(|u| self.account(u)), store.state == Some("offline"));
         let mut cloud = vec![];
@@ -143,7 +148,9 @@ impl Core {
 
     fn put_rows(&self, all: Vec<Space>) {
         let mut shown = self.rows.lock().unwrap();
-        *self.host.known.lock().unwrap() = all.iter().filter(|s| s.id != MINE && s.folder.is_some()).map(|s| (s.id.clone(), s.path.clone())).collect();
+        let there = |outside: bool| all.iter().filter(move |s| s.id != MINE && s.outside == outside && s.folder.is_some());
+        *self.host.known.lock().unwrap() = there(false).map(|s| (s.id.clone(), s.path.clone())).collect();
+        *self.host.outside.lock().unwrap() = there(true).filter_map(|s| Some((s.id.clone(), s.folder.clone()?))).collect();
         if *shown != all {
             *shown = all;
             (self.host.spaces)(&shown);
@@ -171,11 +178,16 @@ impl Core {
         let _ = self.ready.subscribe().wait_for(|r| *r).await;
         if let Ok(mut store) = self.store.clone().try_lock_owned() {
             self.show_rows(&mut store);
-        } else if let Ok(library) = (self.host.library)() {
+        } else {
             // A sync is at work and has the store. Where the folders are can be seen without it.
+            let library = (self.host.library)().ok();
             let mut all = self.rows.lock().unwrap().clone();
-            for s in all.iter_mut().filter(|s| s.id != MINE && !s.away) {
-                s.folder = spaces::locate(&library, &mut s.path, &s.id);
+            for s in all.iter_mut().filter(|s| s.id != MINE && !s.away && (s.outside || library.is_some())) {
+                s.folder = match &library {
+                    _ if s.outside => s.place.clone().filter(|p| spaces::marked(p, &s.id)),
+                    Some(library) => spaces::locate(library, &mut s.path, &s.id),
+                    None => None,
+                };
                 s.gone = s.folder.is_none();
             }
             self.put_rows(all);
@@ -195,6 +207,7 @@ impl Core {
 
     /// Ends what was interrupted when the app was, so that every folder belongs to one workspace again.
     pub(super) fn settle(&self, store: &mut Store) {
+        self.shift_back(store);
         if store.book.moving.is_some() {
             if let Ok(library) = (self.host.library)() {
                 self.arrive(store, &library, false).map(drop).unwrap_or_else(|e| eprintln!("The files of a new cloud workspace could not be moved: {e}"));
@@ -233,7 +246,7 @@ impl Core {
         let name = name.map(spaces::label).transpose()?.unwrap_or_else(|| store.book.free_name());
         let (library, mark) = ((self.host.library)()?, spaces::new_mark()?);
         let path = spaces::make(&library, &name, &mark)?;
-        store.book.local.push(Local { mark: mark.clone(), name, path: path.clone() });
+        store.book.local.push(Local { mark: mark.clone(), name, path: path.clone(), at: None });
         if let Err(e) = store.book.save(&self.host.data) {
             store.book.local.pop();
             spaces::discard(&library.join(path));
@@ -255,7 +268,8 @@ impl Core {
         if id == MINE {
             store.book.mine = Some(name);
         } else if let Some(local) = store.book.local.iter_mut().find(|l| l.mark == id) {
-            if let Ok(library) = (self.host.library)() {
+            // A folder the person chose keeps the name they gave it.
+            if let (Ok(library), None) = ((self.host.library)(), &local.at) {
                 if let Some(old) = spaces::locate(&library, &mut local.path, id) {
                     spaces::rename_folder(&library, &mut local.path, &name);
                     (self.host.moved)(&old, Some(&spaces::at(&library, &local.path)));
@@ -365,11 +379,22 @@ impl Core {
             return self.arrive(store, &library, true).map(|moved| Made { id: mark, moved });
         }
         let i = store.book.local.iter().position(|l| l.mark == id).ok_or(UNKNOWN)?;
-        let root = spaces::locate(&library, &mut store.book.local[i].path, id).ok_or(GONE)?;
-        let Local { name, path, .. } = store.book.local[i].clone();
+        store.book.local[i].find(Some(&library)).ok_or(GONE)?;
+        let Local { name, at, .. } = store.book.local[i].clone();
         let workspace = self.make_there(store, id, &name).await?;
-        self.unmark(store, &library, &root);
-        self.adopt(store, &self.session(store)?.0, workspace, &path, id, "up")?;
+        // Synced folders are in the library.
+        if at.is_some() {
+            self.put(store, id, None, true)?;
+        }
+        let path = store.book.local[i].path.clone();
+        self.unmark(store, &library, &spaces::at(&library, &path));
+        let key = self.session(store)?.0;
+        if let Err(e) = self.adopt(store, &key, workspace, &path, id, "up") {
+            if let Some(at) = at {
+                self.put(store, id, Some(&at), true).map(drop).unwrap_or_else(|e| eprintln!("A folder could not go back: {e}"));
+            }
+            return Err(e);
+        }
         store.book.local.remove(i);
         store.book.asked.remove(id);
         // It is in both lists when this fails, which `settle` puts right.
@@ -385,7 +410,7 @@ impl Core {
     /// Folders in `root` that were workspaces once, or are copies of one, are synced like any other.
     fn unmark(&self, store: &Store, library: &Path, root: &Path) {
         let kept = store.saved.accounts.values().flat_map(|a| a.folders.values()).filter(|c| c.on).map(|c| (&c.mark, &c.path));
-        let all = store.book.local.iter().map(|l| (&l.mark, &l.path)).chain(kept);
+        let all = store.book.local.iter().filter(|l| l.at.is_none()).map(|l| (&l.mark, &l.path)).chain(kept);
         // One that can't be found may well be in there, so its mark is left alone.
         let (mut there, mut lost) = (vec![], vec![]);
         for (mark, path) in all {
@@ -453,7 +478,7 @@ impl Core {
         }
         if !path.is_empty() && !spaces::discard(&library.join(path)) {
             // Something is left in it, so it has to be on the list.
-            store.book.local.push(Local { mark, name: path.into(), path: path.into() });
+            store.book.local.push(Local { mark, name: path.into(), path: path.into(), at: None });
         }
         store.book.save(&self.host.data).unwrap_or_else(|e| eprintln!("{e}"));
         format!("Your files could not be moved, so they stay where they are. {why}")
@@ -544,7 +569,7 @@ impl Core {
         let mut path = of.folders[&id].path.clone();
         spaces::locate(&library, &mut path, mark).ok_or(GONE)?;
         let name = of.workspaces.iter().find(|w| w.id == id).map_or(path.clone(), |w| w.name.clone());
-        store.book.local.push(Local { mark: mark.into(), name, path });
+        store.book.local.push(Local { mark: mark.into(), name, path, at: None });
         if let Err(e) = store.book.save(&self.host.data) {
             store.book.local.pop();
             return Err(e);
@@ -591,15 +616,21 @@ impl Core {
     }
 
     async fn take_away(&self, store: &mut Store, id: &str) -> Reply<()> {
-        let library = (self.host.library)()?;
+        let library = (self.host.library)();
         if let Some(i) = store.book.local.iter().position(|l| l.mark == id) {
-            if let Some(root) = spaces::locate(&library, &mut store.book.local[i].path, id) {
-                self.to_trash(&library, &root, id)?;
+            let local = &mut store.book.local[i];
+            if local.at.is_none() {
+                library.clone()?;
+            }
+            let library = library.ok();
+            if let Some(root) = local.find(library.as_deref()) {
+                self.to_trash(library.as_deref().unwrap_or(&root), &root, id)?;
             }
             store.book.local.retain(|l| l.mark != id);
             store.book.asked.remove(id);
             return store.book.save(&self.host.data);
         }
+        let library = library?;
         let (account, there) = self.kept(store, id).ok_or(if id == MINE { "This is your library itself, so it can’t be removed." } else { UNKNOWN })?;
         let mut path = store.saved.accounts[&account].folders[&there].path.clone();
         let Some(root) = spaces::locate(&library, &mut path, id) else {
@@ -624,7 +655,7 @@ impl Core {
         Ok(())
     }
 
-    fn check_alone(&self, library: &Path, root: &Path, id: &str) -> Reply<()> {
+    pub(super) fn check_alone(&self, library: &Path, root: &Path, id: &str) -> Reply<()> {
         match self.others(library, id).into_iter().find(|p| p.starts_with(root)) {
             Some(other) => Err(format!("The folder of another workspace, “{}”, is inside this one. Move it out first.", files::file_name(&other))),
             None => Ok(()),
@@ -675,14 +706,14 @@ impl Core {
         Ok(())
     }
 
-    fn find_row(&self, id: &str) -> Reply<Space> {
+    pub(super) fn find_row(&self, id: &str) -> Reply<Space> {
         self.rows.lock().unwrap().iter().find(|s| s.id == id).cloned().ok_or(UNKNOWN.into())
     }
 
     /// What an upload would take, or how much goes to the trash.
     pub(super) fn measure(&self, id: &str) -> Reply<Measure> {
-        let (row, library) = (self.find_row(id)?, (self.host.library)()?);
-        Ok(engine::measure(&row.folder.ok_or(GONE)?, &self.others(&library, id)))
+        let (folder, library) = (self.find_row(id)?.folder.ok_or(GONE)?, (self.host.library)());
+        Ok(engine::measure(&folder, &library.map(|l| self.others(&l, id)).unwrap_or_default()))
     }
 }
 
@@ -745,14 +776,19 @@ pub async fn spaces_remove(app: AppHandle, sync: State<'_, Syncing>, id: String,
     let row = sync.0.find_row(&id)?;
     let (name, cloud) = (&row.name, row.kind == "cloud");
     let (title, mut text, yes) = if row.gone && !cloud {
-        (format!("Take “{name}” off the list?"), "Its folder is not in your library any more. If you put it back later, it is an ordinary folder there.".to_owned(), "Take Off")
+        (format!("Take “{name}” off the list?"), "Its folder can’t be found. If it comes back later, it is an ordinary folder.".to_owned(), "Take Off")
     } else if cloud {
         let folder = if row.gone { "Its folder is not in your library any more." } else { "Its folder goes to the trash." };
         (format!("Remove “{name}” from this computer?"), format!("{folder} {name} stays in the cloud, and you can download it again."), "Remove")
     } else {
         let all = sync.0.measure(&id)?;
         let count = all.files + all.large + all.documents;
-        (format!("Move “{name}” to the trash?"), format!("It is only on this computer. {count} {} to the trash.", if count == 1 { "file goes" } else { "files go" }), "Move to Trash")
+        let text = match row.folder.as_ref().filter(|_| row.outside) {
+            // It may have been there before it was a workspace, so it is named in full.
+            Some(folder) => format!("It is only on this computer. The whole folder {} goes to the trash, with {count} {}.", folder.display(), if count == 1 { "file" } else { "files" }),
+            None => format!("It is only on this computer. {count} {} to the trash.", if count == 1 { "file goes" } else { "files go" }),
+        };
+        (format!("Move “{name}” to the trash?"), text, "Move to Trash")
     };
     if unsaved {
         text += " Documents with unsaved changes stay open in their tabs, so you can save them somewhere else.";

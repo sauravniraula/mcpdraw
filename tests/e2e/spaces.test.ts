@@ -125,10 +125,11 @@ test('the library itself can be renamed and moved, but never removed', async ({ 
   await page.keyboard.press('Delete')
   expect(app.spaceCalls).toEqual(['rename mine Desk'])
 
-  // The place of all of them is only changed here.
+  // With the library go all that are in it.
   await menu(page, 'Garden')
   await expect(item(page, 'Reveal in Finder').or(item(page, 'Show in file manager'))).toBeVisible()
-  await expect(item(page, 'Change folder…')).toHaveCount(0)
+  await expect(item(page, 'Change folder…')).toBeVisible()
+  await expect(item(page, 'Use default folder')).toHaveCount(0)
   await page.keyboard.press('Escape')
   await row(page, 'Garden').click()
   await file(page, 'Garden.md').click()
@@ -301,13 +302,13 @@ test('says when a folder is gone and shows it when it is back', async ({ app, pa
   await app.emit('spaces', [app.space('mine'), app.space('g')])
   await expect(row(page, 'Garden. Its folder is missing')).toBeVisible()
   await expect(page.locator('.workspace').getByRole('alert')).toContainText('“Garden” can’t be found')
-  await expect(page.locator('.workspace').getByRole('button', { name: 'Change folder…' })).toHaveCount(0)
+  await expect(page.locator('.workspace').getByRole('button', { name: /folder…/ })).toHaveText('Choose folder…')
   // There is no folder for new things, so they stay in their tab.
   await app.menu('new-markdown')
   await expect(page.getByRole('tab', { name: 'Untitled note' })).toBeVisible()
   expect(existsSync(join(root, 'Garden'))).toBe(false)
   await page.reload()
-  await expect(page.locator('.workspace').getByRole('alert')).toContainText('Put it back, or take the workspace off the list.')
+  await expect(page.locator('.workspace').getByRole('alert')).toContainText('Put it back, or choose it where it is now.')
 
   renameSync(join(app.dir, 'Away'), join(root, 'Garden'))
   await page.locator('.workspace').getByRole('button', { name: 'Try again' }).click()
@@ -388,4 +389,143 @@ test('AI apps list, open, make and rename workspaces, and leave the cloud to the
   await app.setSpaces((all) => all.map((s) => (s.id === near.id ? { ...s, out: true } : s)))
   await expect(change('stop_sync', { workspace: 'Far' })).rejects.toThrow('signed out')
   expect(app.spaceCalls).toEqual(['create Recipes', `rename ${made.id} Cooking`, 'download c1', 'keepLocal t'])
+})
+
+test('a local workspace gets another folder, and what is open and edited goes along', async ({ app, page }) => {
+  const plans = join(app.dir, 'Documents/Plans')
+  await open(app, [{ id: 'g', name: 'Garden' }])
+  mkdirSync(plans, { recursive: true })
+  await row(page, 'Garden').click()
+  await file(page, 'Garden.md').click()
+  await page.locator('.cm-content').click()
+  await page.keyboard.type('unsaved ')
+  // Cancelled: nothing changes.
+  await menu(page, 'Garden')
+  await item(page, 'Change folder…').click()
+  await expect.poll(() => app.spaceCalls).toEqual(['changeFolder g false'])
+  await expect(file(page, 'Garden.md')).toBeVisible()
+
+  app.nextFolder = { path: plans, move: true }
+  await menu(page, 'Garden')
+  await item(page, 'Change folder…').click()
+  await expect.poll(() => existsSync(join(plans, 'Garden.md'))).toBe(true)
+  await expect(file(page, 'Garden.md')).toBeVisible()
+  await expect(page.locator('.cm-content')).toContainText('unsaved')
+  await app.menu('save')
+  await expect(page.getByLabel('Unsaved changes')).toHaveCount(0)
+  expect(readFileSync(join(plans, 'Garden.md'), 'utf8')).toContain('unsaved')
+
+  // New documents go there, and the tab says where it is from.
+  await app.menu('new-markdown')
+  await expect(page.getByRole('tab', { name: 'Untitled note.md' })).toHaveAttribute('aria-selected', 'true')
+  await app.call('create_document', { kind: 'markdown', text: 'without a place' })
+  await app.menu('save')
+  await expect.poll(() => existsSync(join(plans, 'Untitled note 2.md'))).toBe(true)
+  await row(page, 'My workspace').click()
+  await expect(page.getByRole('tab', { name: 'Garden.md' })).toContainText('Garden')
+  await expect(page.getByRole('treeitem')).toHaveCount(2)
+  await page.reload()
+  await row(page, 'Garden').click()
+  await expect(file(page, 'Untitled note 2.md')).toBeVisible()
+
+  // AI apps see the folder and work in it. Choosing one is left to the person.
+  expect((await app.call('get_status')).workspaces[1]).toMatchObject({ id: 'g', folder: plans, open: true })
+  expect(await app.call('list_folder')).toMatchObject({ path: plans, total: 3 })
+  await app.call('change_files', { action: 'rename', path: join(plans, 'Untitled note 2.md'), name: 'seeds.md' })
+  await expect(file(page, 'seeds.md')).toBeVisible()
+  await expect(app.call('change_workspaces', { action: 'change_folder', workspace: 'Garden' })).rejects.toThrow('action must be one of')
+
+  // Moving the library leaves it alone, and it can come back into it.
+  app.nextLibrary = { path: join(app.dir, 'Other'), move: true }
+  await menu(page, 'My workspace')
+  await item(page, 'Change folder…').click()
+  await expect.poll(() => existsSync(join(app.dir, 'Other/own.md'))).toBe(true)
+  expect(existsSync(join(plans, 'seeds.md'))).toBe(true)
+  await expect(file(page, 'seeds.md')).toBeVisible()
+  app.nextFolder = { path: null, move: true }
+  await menu(page, 'Garden')
+  await item(page, 'Use default folder').click()
+  await expect.poll(() => existsSync(join(app.dir, 'Other/Garden 2/seeds.md')) || existsSync(join(app.dir, 'Other/Garden/seeds.md'))).toBe(true)
+  await expect(file(page, 'seeds.md')).toBeVisible()
+  expect(app.spaceCalls.at(-1)).toBe('changeFolder g true')
+})
+
+test('files that stay behind keep their tabs, and the workspace shows what is in the new folder', async ({ app, page }) => {
+  const root = await open(app, [{ id: 'g', name: 'Garden' }]), plans = join(app.dir, 'Plans')
+  mkdirSync(plans)
+  writeFileSync(join(plans, 'Garden.md'), '# Another one')
+  await row(page, 'Garden').click()
+  await file(page, 'Garden.md').click()
+  await page.locator('.cm-content').click()
+  await page.keyboard.type('mine ')
+  app.nextFolder = { path: plans, move: false }
+  await menu(page, 'Garden')
+  await item(page, 'Change folder…').click()
+  await expect.poll(() => app.listed.at(-1)).toBe(plans)
+  // The tab is still that of the old file, which is an ordinary one now.
+  await expect(page.getByRole('tab', { name: 'Garden.md' })).toContainText('My workspace')
+  await app.menu('save')
+  await expect(page.getByLabel('Unsaved changes')).toHaveCount(0)
+  expect(readFileSync(join(root, 'Garden/Garden.md'), 'utf8')).toContain('mine')
+  expect(readFileSync(join(plans, 'Garden.md'), 'utf8')).toBe('# Another one')
+  await file(page, 'Garden.md').click()
+  await expect(page.getByRole('tab')).toHaveCount(2)
+  await expect(page.locator('.cm-content:visible')).toContainText('Another one')
+})
+
+test('a folder on a disk that is not connected is back by itself, or chosen again', async ({ app, page }) => {
+  const root = await open(app), disk = join(app.dir, 'Disk'), plans = join(disk, 'Plans')
+  mkdirSync(plans, { recursive: true })
+  writeFileSync(join(plans, 'a.md'), '# A')
+  await app.setSpaces(() => [space({ id: 'g', name: 'Garden', folder: plans, outside: true })])
+  await row(page, 'Garden').click()
+  await file(page, 'a.md').click()
+  await page.locator('.cm-content').click()
+  await page.keyboard.type('unsaved ')
+  renameSync(disk, join(app.dir, 'Unplugged'))
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  const said = page.locator('.workspace').getByRole('alert')
+  await expect(said).toContainText(`${plans} is not there. If it is on a disk that isn’t connected, connect it. If it was moved, choose it again.`)
+  await row(page, 'Garden. Its folder is missing').click({ button: 'right' })
+  await expect(page.getByRole('menuitem')).toHaveText([/^Rename/, 'Choose folder…', 'Take off the list…'])
+  await page.keyboard.press('Escape')
+  renameSync(join(app.dir, 'Unplugged'), disk)
+  await expect(file(page, 'a.md')).toBeVisible({ timeout: 10_000 })
+  await expect(said).toHaveCount(0)
+
+  // Moved for good: pointed to again, the open tab goes on in the new place.
+  const moved = join(app.dir, 'Moved')
+  renameSync(plans, moved)
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  app.nextFolder = { path: moved, move: false }
+  const choose = said.getByRole('button', { name: 'Choose folder…' })
+  await expect(choose).toBeVisible()
+  await choose.click()
+  await expect(file(page, 'a.md')).toBeVisible()
+  expect(existsSync(plans)).toBe(false)
+  expect(existsSync(join(root, 'own.md'))).toBe(true)
+})
+
+test('one outside the library works while the library is not there, and says that it moves for the cloud', async ({ app, page }) => {
+  const root = await open(app, [], true), plans = join(app.dir, 'Plans')
+  mkdirSync(plans)
+  writeFileSync(join(plans, 'a.md'), '# A')
+  await app.setSpaces(() => [space({ id: 'g', name: 'Garden', folder: plans, outside: true })])
+  await row(page, 'Garden').click()
+  await file(page, 'a.md').click()
+  app.library = null
+  await page.reload()
+  await expect(file(page, 'a.md')).toBeVisible()
+  app.library = root
+  await page.reload()
+  await menu(page, 'Garden')
+  await item(page, 'Make it a cloud workspace…').click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText(`Everything in ${plans} moves into a new folder in your library, where synced workspaces are. Changes go both ways.`)
+  await dialog.getByRole('button', { name: 'Upload' }).click()
+  await expect(row(page, 'Garden. In the cloud, up to date')).toHaveAttribute('aria-selected', 'true')
+  await expect(file(page, 'a.md')).toBeVisible()
+  expect(existsSync(join(root, 'Garden/a.md'))).toBe(true)
+  await menu(page, /^Garden/)
+  await expect(item(page, 'Change folder…')).toHaveCount(0)
 })

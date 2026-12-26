@@ -65,7 +65,7 @@ The window, tab bar, layers, properties and workspace are one flat, neutral surf
 | `.sections`, `.section-edge` | Two sections in a column with a line between them that is dragged like `.sidebar-edge`: pages and layers, workspaces and files |
 | `.page-section.spaces`, `.space`, `.space-marks` | The workspaces, as a list like the pages. At the right end of a row at most one mark for the cloud and the sync, and an eye before it for who can only read. None for a workspace that is only on this computer. *Syncing* shows after a second of work and for a second at least |
 | `.space-moving` | The first download or upload of a workspace, above its files: a sentence and a line that fills |
-| `.workspace`, `.workspace-head`, `.workspace-state` | The files of the chosen workspace, their title row, and the empty and error text |
+| `.workspace`, `.workspace-head`, `.workspace-state` | The files of the chosen workspace, their title row, and the empty and error text. When a folder can’t be found, the text says where it was and what to do, with *Choose folder…* for a local one |
 | `.kinds`, `.recent` | Start screen: what to make, one row for each kind with its shortcut, then recent files or how to begin. No drawings anywhere on it, also when nothing is there yet: icons and words say it |
 | `.segmented` | View switch. Words disappear in a small document area; the names stay |
 | `.dialog` | A native `<dialog>`; its `::backdrop` is the scrim. `.dialog-head`, `.dialog-body`, and `.foot` for its buttons. The head and the buttons stay while the body scrolls. `.dialog-head.back` starts with a button back; a `small` in the title shows a state with its `.status-mark`, and `.bad` makes it an error |

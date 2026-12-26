@@ -7,7 +7,9 @@ use hyper_util::rt::TokioIo;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
+use places::Look;
 use std::fs;
+use std::io::Write;
 
 const WS: &str = "team";
 type Tree = BTreeMap<String, String>;
@@ -1047,6 +1049,7 @@ fn desk(server: &Server, dir: tempfile::TempDir) -> Desk {
     let (opened, told) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(vec![])));
     let (lists, moved) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(vec![])));
     let (l, m) = (lists.clone(), moved.clone());
+    let home = files::resolve(dir.path()).join("home");
     let (o, t, library, data, trash) = (opened.clone(), told.clone(), dir.path().join("library"), dir.path().join("data"), dir.path().join("trash"));
     fs::create_dir_all(&library).unwrap();
     fs::create_dir_all(&trash).unwrap();
@@ -1062,6 +1065,8 @@ fn desk(server: &Server, dir: tempfile::TempDir) -> Desk {
         spaces: Box::new(move |all| l.lock().unwrap().push(all.to_vec())),
         moved: Box::new(move |from, to| m.lock().unwrap().push((from.into(), to.map(Into::into)))),
         known: Known::default(),
+        outside: Outside::default(),
+        home: Some(home),
     };
     let mut core = Arc::into_inner(Core::new(host, Ok(server.url()), Place::File(data.join("session")))).unwrap();
     (core.quiet, core.second) = (Duration::from_millis(50), Duration::from_millis(20));
@@ -1114,6 +1119,18 @@ impl Desk {
         change(copy.path());
         std::mem::forget(_over);
         desk(server, copy)
+    }
+    /// The same, with everything in its place, for paths that are stored in full.
+    async fn restart_here(self, server: &Server) -> Desk {
+        self.restart_at(server, || (), |_| ()).await
+    }
+    async fn restart_at(self, server: &Server, change: impl FnOnce(), book: impl FnOnce(&mut Value)) -> Desk {
+        let Desk { dir, core, .. } = self;
+        // Nothing of the old one goes on, because it never gets the store again.
+        std::mem::forget(core.take().await);
+        change();
+        edit(dir.path(), "workspaces.json", book);
+        desk(server, dir)
     }
     async fn list(&self) -> Vec<Space> {
         self.core.list().await
@@ -1924,4 +1941,294 @@ async fn tells_how_far_the_first_download_and_upload_are() {
         edit(root, &format!("sync/{}", files::file_name(&f.unwrap().path())), |v| v["first"] = json!({ "what": "down", "done": 2, "of": 6 }));
     }).await;
     assert_eq!(d.row("Team").await.moving.map(|m| (m.done, m.of)), Some((2, 6)));
+}
+
+// ---- A folder of the person's own choice
+
+/// A disk of its own, which can be taken away and connected again.
+#[cfg(target_os = "macos")]
+struct Disk {
+    image: PathBuf,
+    at: PathBuf,
+}
+
+#[cfg(target_os = "macos")]
+impl Disk {
+    fn new(dir: &Path) -> Disk {
+        let disk = Disk { image: dir.join("disk.dmg"), at: dir.join("Disk") };
+        Disk::run(&["create", "-size", "12m", "-fs", "HFS+", "-volname", "Openpleat test", "-quiet", disk.image.to_str().unwrap()]);
+        disk.connect();
+        disk
+    }
+    fn run(args: &[&str]) {
+        assert!(std::process::Command::new("hdiutil").args(args).status().unwrap().success(), "{args:?}");
+    }
+    fn connect(&self) {
+        Disk::run(&["attach", "-quiet", "-nobrowse", "-mountpoint", self.at.to_str().unwrap(), self.image.to_str().unwrap()]);
+    }
+    fn take_away(&self) {
+        Disk::run(&["detach", "-quiet", "-force", self.at.to_str().unwrap()]);
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Disk {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("hdiutil").args(["detach", "-quiet", "-force"]).arg(&self.at).status();
+    }
+}
+
+impl Desk {
+    /// A folder beside the library, as a person has them.
+    fn dir(&self, path: &str) -> PathBuf {
+        let dir = files::resolve(self.dir.path()).join(path);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+    async fn garden(&self) -> String {
+        let id = self.core.create(Some("Garden")).await.unwrap();
+        self.put("Garden/a.md", "a");
+        self.put("Garden/docs/b.md", "b");
+        self.put("Garden/.settings", "s");
+        id
+    }
+    async fn place(&self, id: &str) -> (Option<PathBuf>, bool, bool) {
+        let s = self.list().await.into_iter().find(|s| s.id == id).unwrap();
+        (s.folder, s.outside, s.gone)
+    }
+    fn outside(&self) -> Vec<PathBuf> {
+        self.core.host.outside.lock().unwrap().iter().map(|(_, p)| p.clone()).collect()
+    }
+}
+fn garden() -> Tree {
+    tree([("a.md", "a"), ("docs/", ""), ("docs/b.md", "b"), (".settings", "s")])
+}
+/// Also hidden files, without the mark.
+fn all(dir: &Path) -> Tree {
+    let mut found = list(dir);
+    for name in fs::read_dir(dir).unwrap().map(|e| files::file_name(&e.unwrap().path())).filter(|n| n.starts_with('.') && n != crate::spaces::MARK) {
+        found.insert(name.clone(), fs::read_to_string(dir.join(&name)).unwrap_or_default());
+    }
+    found
+}
+
+#[tokio::test]
+async fn a_local_workspace_gets_a_folder_of_the_persons_choice() {
+    let server = Server::start().await;
+    let d = Desk::new(&server);
+    let id = d.garden().await;
+    let new = d.dir("Documents/Plans");
+    fs::write(new.join("mine.md"), "mine").unwrap();
+    assert_eq!(d.core.look_at(&id, Some(&d.at("Garden/../Garden"))).await, Ok(Look::Same));
+    assert_eq!(d.core.look_at(&id, Some(&new)).await, Ok(Look::New { from: Some(d.at("Garden")), files: true, full: true }));
+    assert_eq!(all(&new).len(), 1, "looking changes nothing");
+    // Something of that name is there: nothing moves, and the folder is as it was.
+    fs::write(new.join("a.md"), "other").unwrap();
+    assert!(d.core.change_place(&id, Some(&new), true).await.unwrap_err().contains("already has something named “a.md”"));
+    assert_eq!((all(&d.at("Garden")), all(&new), d.place(&id).await), (garden(), tree([("a.md", "other"), ("mine.md", "mine")]), (Some(d.at("Garden")), false, false)));
+    assert!(!new.join(crate::spaces::MARK).exists());
+    fs::remove_file(new.join("a.md")).unwrap();
+
+    assert!(d.core.change_place(&id, Some(&new), true).await.is_ok());
+    let mut both = garden();
+    both.insert("mine.md".into(), "mine".into());
+    assert_eq!((all(&new), d.at("Garden").exists()), (both.clone(), false));
+    assert_eq!((d.place(&id).await, d.outside(), d.hidden()), ((Some(new.clone()), true, false), vec![new.clone()], vec![]));
+    assert!(d.moved.lock().unwrap().contains(&(d.at("Garden"), Some(new.clone()))));
+    // The name in the list is one thing, and the folder of the person another.
+    d.core.rename(&id, "Allotment").await.unwrap();
+    assert_eq!(d.place(&id).await.0, Some(new.clone()));
+
+    // It is there without the library too, and after a restart.
+    let d = d.restart_here(&server).await;
+    fs::rename(d.at(""), d.dir.path().join("away")).unwrap();
+    assert_eq!(d.place(&id).await, (Some(new.clone()), true, false));
+    fs::rename(d.dir.path().join("away"), d.dir.path().join("library")).unwrap();
+
+    // From there to another one with what is in it. The files stay, in an ordinary folder.
+    let next = d.dir("Next");
+    fs::write(next.join("n.md"), "n").unwrap();
+    d.core.change_place(&id, Some(&next), false).await.unwrap();
+    assert_eq!((all(&new), all(&next), d.place(&id).await.0), (both, tree([("n.md", "n")]), Some(next.clone())));
+    assert!(!new.join(crate::spaces::MARK).exists());
+    // And back to the library, where the name is that of the workspace.
+    d.core.change_place(&id, None, true).await.unwrap();
+    assert_eq!((d.place(&id).await, all(&d.at("Allotment")), all(&next)), ((Some(d.at("Allotment")), false, false), tree([("n.md", "n")]), Tree::new()));
+    assert_eq!((d.outside(), d.hidden()), (vec![], vec!["Allotment".to_string()]));
+    assert_eq!(d.core.look_at(&id, None).await, Ok(Look::Same));
+}
+
+#[tokio::test]
+async fn a_folder_that_somebody_needs_is_refused() {
+    let server = Server::start().await;
+    let d = Desk::new(&server);
+    let (a, b) = (d.garden().await, d.core.create(Some("Letters")).await.unwrap());
+    let own = d.dir("Letters");
+    d.core.change_place(&b, Some(&own), true).await.unwrap();
+    let theirs = d.dir("Theirs");
+    crate::spaces::put_mark(&theirs, "of another computer").unwrap();
+    let inner = d.dir("library/plain/deep");
+    d.dir("home");
+    for (path, why) in [
+        (own.clone(), "already the folder of “Letters”"), (d.dir("Letters/inside"), "inside the folder of “Letters”"), (inner, "inside the folder of “My workspace”"), (d.at(""), "“My workspace”"),
+        (d.dir("home"), "home folder"), (d.dir("data/x"), "its own data"), (theirs, "already belongs to another workspace"), (d.dir("library/Garden/docs"), "inside the current one"), (d.dir("nope").join("nope"), "is not a folder"),
+    ] {
+        let why_not = d.core.change_place(&a, Some(&path), true).await.unwrap_err();
+        assert!(why_not.contains(why), "{path:?}: {why_not}");
+    }
+    assert_eq!((all(&d.at("Garden")), d.place(&a).await.0), (garden(), Some(d.at("Garden"))));
+    assert!(d.core.change_place("mine", Some(&d.dir("x")), true).await.is_err());
+    // Another workspace inside it would lose its place.
+    fs::rename(d.at("plain"), d.at("Garden/plain")).unwrap();
+    let c = d.core.create(Some("Inner")).await.unwrap();
+    fs::rename(d.at("Inner"), d.at("Garden/plain/Inner")).unwrap();
+    d.list().await;
+    assert!(d.core.change_place(&a, Some(&d.dir("y")), true).await.unwrap_err().contains("“Inner”, is inside"));
+    assert!(all(&d.dir("y")).is_empty() && !d.dir("y").join(crate::spaces::MARK).exists() && !d.place(&c).await.2);
+}
+
+#[tokio::test]
+async fn a_chosen_folder_that_is_gone_is_pointed_to_again() {
+    let server = Server::start().await;
+    let d = Desk::new(&server);
+    let id = d.garden().await;
+    let new = d.dir("Plans");
+    d.core.change_place(&id, Some(&new), true).await.unwrap();
+    // Renamed in Finder, with something else in its place.
+    let moved = d.dir("").join("Plans of 2027");
+    fs::rename(&new, &moved).unwrap();
+    d.dir("Plans");
+    fs::write(new.join("private.md"), "p").unwrap();
+    assert_eq!((d.place(&id).await, d.outside()), ((None, true, true), vec![]));
+    let row = d.list().await.into_iter().find(|s| s.id == id).unwrap();
+    assert_eq!(row.place, Some(new.clone()));
+    // Nothing is made for it, and it can't be moved or uploaded.
+    assert_eq!(all(&new), tree([("private.md", "p")]));
+    assert!(d.core.change_place(&id, None, true).await.is_err() && d.core.make_cloud(&id).await.is_err());
+    // The folder with its mark needs no question, and another one does.
+    let other = d.dir("Copy");
+    assert_eq!(d.core.look_at(&id, Some(&other)).await, Ok(Look::New { from: None, files: false, full: false }));
+    assert_eq!(d.core.look_at(&id, Some(&moved)).await, Ok(Look::Found));
+    d.core.change_place(&id, Some(&moved), false).await.unwrap();
+    assert_eq!((d.place(&id).await, all(&moved)), ((Some(moved.clone()), true, false), garden()));
+    assert_eq!(d.moved.lock().unwrap().last(), Some(&(new.clone(), Some(moved.clone()))));
+
+    // Also when somebody put it into the library, or took one out of there.
+    fs::rename(&moved, d.at("Back")).unwrap();
+    assert!(d.place(&id).await.2);
+    d.core.change_place(&id, Some(&d.at("Back")), false).await.unwrap();
+    assert_eq!((d.place(&id).await, d.hidden()), ((Some(d.at("Back")), false, false), vec!["Back".to_string()]));
+    let out = d.dir("").join("Out");
+    fs::rename(d.at("Back"), &out).unwrap();
+    assert!(d.place(&id).await.2);
+    d.core.change_place(&id, Some(&out), false).await.unwrap();
+    assert_eq!(d.place(&id).await, (Some(out.clone()), true, false));
+    // Gone for good, it goes on with a folder without the mark, after the question.
+    fs::remove_dir_all(&out).unwrap();
+    d.core.change_place(&id, Some(&other), false).await.unwrap();
+    assert_eq!(d.place(&id).await, (Some(other.clone()), true, false));
+
+    d.core.remove(&id).await.unwrap();
+    assert!(!other.exists() && d.dir.path().join("trash/Copy").exists() && d.shown().await == ["My workspace"]);
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_folder_on_another_disk_comes_and_goes_with_it() {
+    let server = Server::start().await;
+    let d = Desk::new(&server);
+    let disk = Disk::new(d.dir.path());
+    let id = d.garden().await;
+    let new = files::resolve(&disk.at).join("Garden");
+    fs::create_dir(&new).unwrap();
+    assert!(d.core.change_place(&id, Some(&disk.at), true).await.unwrap_err().contains("a whole disk"));
+    // It does not fit: everything is where it was, and nothing is left there.
+    fs::File::create(d.at("Garden/z film.mov")).unwrap().write_all(&vec![7; 20 << 20]).unwrap();
+    let why = d.core.change_place(&id, Some(&new), true).await.unwrap_err();
+    assert!(why.contains("they stay where they are. The disk is full"), "{why}");
+    fs::remove_file(d.at("Garden/z film.mov")).unwrap();
+    assert_eq!((all(&d.at("Garden")), fs::read_dir(&new).unwrap().count(), d.place(&id).await.0), (garden(), 0, Some(d.at("Garden"))));
+
+    d.core.change_place(&id, Some(&new), true).await.unwrap();
+    assert_eq!((all(&new), d.at("Garden").exists(), d.place(&id).await), (garden(), false, (Some(new.clone()), true, false)));
+    disk.take_away();
+    assert_eq!(d.place(&id).await, (None, true, true));
+    assert!(!new.exists(), "no empty folder in its place");
+    disk.connect();
+    assert_eq!((d.place(&id).await, d.outside()), ((Some(new.clone()), true, false), vec![new.clone()]));
+    // And home again, over the border of the disks.
+    d.core.change_place(&id, None, true).await.unwrap();
+    assert_eq!((all(&d.at("Garden")), all(&new)), (garden(), Tree::new()));
+}
+
+/// Every moment at which the app can end while files move to another folder.
+#[tokio::test]
+async fn an_interrupted_change_of_the_folder_loses_nothing() {
+    for moment in ["noted", "some", "all", "copying", "done"] {
+        let server = Server::start().await;
+        let d = Desk::new(&server);
+        let id = d.garden().await;
+        let (from, to) = (d.at("Garden"), d.dir("Plans"));
+        fs::write(to.join("mine.md"), "mine").unwrap();
+        if moment == "done" {
+            // Everything had arrived and was noted. Originals on another disk may be left.
+            d.core.change_place(&id, Some(&to), true).await.unwrap();
+            d.put("Garden/a.md", "a");
+        }
+        let d = d.restart_at(&server, || {
+            if moment == "done" { return }
+            crate::spaces::put_mark(&to, &id).unwrap();
+            let moved: &[&str] = match moment { "some" => &["a.md"], "all" => &["a.md", "docs", ".settings"], _ => &[] };
+            moved.iter().for_each(|n| fs::rename(from.join(n), to.join(n)).unwrap());
+            if moment == "copying" {
+                fs::create_dir(to.join(library::HALF)).unwrap();
+                fs::write(to.join(library::HALF).join("a.md"), "half").unwrap();
+            }
+        }, |book| if moment != "done" { book["shift"] = json!({ "mark": id, "from": from, "to": to, "names": serde_json::to_value(["a.md", "docs", ".settings"].map(std::ffi::OsString::from)).unwrap(), "made": false }) }).await;
+        let place = d.place(&id).await;
+        if moment == "done" {
+            assert_eq!((place.0, all(&to).len()), (Some(to), 5));
+            continue;
+        }
+        assert_eq!((place, all(&from), all(&to)), ((Some(from.clone()), false, false), garden(), tree([("mine.md", "mine")])), "{moment}");
+        assert!(!to.join(crate::spaces::MARK).exists() && !to.join(library::HALF).exists());
+        // And it can be done again.
+        d.core.change_place(&id, Some(&to), true).await.unwrap();
+        assert_eq!(all(&to).len(), 5, "{moment}");
+    }
+}
+
+#[tokio::test]
+async fn one_outside_the_library_moves_there_to_become_one_of_the_cloud() {
+    let server = Server::start().await;
+    let d = Desk::new(&server);
+    d.sign_in(&server, "maya").await;
+    let id = d.garden().await;
+    let new = d.dir("Plans");
+    d.core.change_place(&id, Some(&new), true).await.unwrap();
+    d.put("Garden/in the way.md", "x");
+    // The cloud can't be reached: nothing has changed here.
+    server.fault("organization/create", None);
+    server.fault("organization/list", None);
+    assert!(d.core.make_cloud(&id).await.is_err());
+    assert_eq!((d.place(&id).await, all(&new)), ((Some(new.clone()), true, false), garden()));
+
+    d.core.make_cloud(&id).await.unwrap();
+    let row = d.row("Garden").await;
+    assert_eq!((row.kind, row.folder, row.outside, all(&new)), ("cloud", Some(d.at("Garden 2")), false, Tree::new()));
+    assert!(d.moved.lock().unwrap().contains(&(new.clone(), Some(d.at("Garden 2")))));
+    for _ in 0..500 {
+        if server.with(|c| c.tree("made1").len()) == 3 { break }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(server.with(|c| (c.slugs.len(), c.tree("made1"))), (1, tree([("a.md", "a"), ("docs/", ""), ("docs/b.md", "b")])));
+    // Those of the cloud keep their place. Kept only here, it can have another one again.
+    assert!(d.core.change_place(&id, Some(&new), true).await.is_err());
+    d.rest().await;
+    d.core.keep_local(&id).await.unwrap();
+    d.core.change_place(&id, Some(&new), true).await.unwrap();
+    assert_eq!(all(&new), garden());
+    server.writes();
+    d.one_run(&server).await;
+    assert_eq!((server.writes(), server.with(|c| c.tree("made1").len())), (vec![], 3));
 }

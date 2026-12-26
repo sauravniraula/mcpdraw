@@ -77,3 +77,70 @@ test('local workspaces are folders of the library that are found wherever they g
     await choose('My workspace')
   } finally { await app.stop(); rmSync(data, { recursive: true, force: true }) }
 })
+
+test('the folder of a local workspace is changed to one outside the library, with an edited document open', { timeout: 240_000 }, async () => {
+  const data = scratch(), other = scratch(), library = join(data, NAME), plans = join(other, 'Plans')
+  let app = await App.start({ data })
+  const files = () => app.eval(`[...document.querySelectorAll('.workspace-row')].map((r) => r.getAttribute('aria-label'))`)
+  const shows = (want) => until(`the files ${want}`, async () => JSON.stringify(await files()) === JSON.stringify(want)).catch(async (e) => { throw new Error(`${e.message}, found ${JSON.stringify(await files())}`) })
+  const change = (item) => app.run(`
+    document.querySelector('.space[aria-label="Garden"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 100 }))
+    await new Promise((ok) => setTimeout(ok, 200)); [...document.querySelectorAll('[role=menuitem]')].find((b) => b.textContent.startsWith('${item}')).click()`)
+  const unsaved = () => app.eval(`!!document.querySelector('[aria-label="Unsaved changes"]')`)
+  try {
+    mkdirSync(plans)
+    writeFileSync(join(plans, 'there.md'), '# There before')
+    const id = await app.run(`return window.api.spaces.create('Garden')`)
+    mkdirSync(join(library, 'Garden/docs'))
+    writeFileSync(join(library, 'Garden/docs/seeds.md'), '# Seeds')
+    writeFileSync(join(library, 'Garden/plan.md'), '# Plan')
+    await until('the workspace', () => app.eval(`!!document.querySelector('.space[aria-label="Garden"]')`))
+    await app.eval(`document.querySelector('.space[aria-label="Garden"]').click()`)
+    await shows(['docs', 'plan.md'])
+    await app.eval(`document.querySelector('.workspace-row[aria-label="plan.md"]').click()`)
+    await until('the document', () => app.eval(`!!document.querySelector('.cm-content')`))
+    await sleep(400)
+    await app.type('edited ')
+    await until('the edit', unsaved)
+
+    // Cancelled, and refused with the reason.
+    await change('Change folder…'); await app.choose(plans)
+    assert.match(JSON.stringify(await app.sheet()), /Move the files of “Garden” to “Plans”\?.*Something is in the new folder already/)
+    await app.answer('Cancel')
+    assert.deepEqual(readdirSync(plans), ['there.md'])
+    await change('Change folder…'); await app.choose(join(library, 'Garden/docs'))
+    await until('the reason', async () => (await app.eval('document.querySelector(".toast")?.textContent ?? ""')).includes('inside the current one'))
+
+    await change('Change folder…'); await app.choose(plans); await app.answer('Move Files')
+    await shows(['docs', 'plan.md', 'there.md'])
+    assert.ok(!existsSync(join(library, 'Garden')) && await unsaved(), 'nothing is saved or lost on the way')
+    await app.menu('Save')
+    await until('the text', () => readFileSync(join(plans, 'plan.md'), 'utf8') === 'edited # Plan')
+    assert.ok(!existsSync(join(library, 'Garden')))
+    // Changes by other programs show there as well.
+    writeFileSync(join(plans, 'late.md'), '# Late')
+    await shows(['docs', 'late.md', 'plan.md', 'there.md'])
+    assert.equal((await app.run('return window.api.recentFiles()')).find((r) => r.name === 'plan.md').path, join(plans, 'plan.md'))
+    // The page names a path, and Rust decides whether it may.
+    assert.match(await app.run(`return window.api.listDir(${JSON.stringify(other)}).then(() => '', String)`), /outside your workspaces/)
+
+    await app.stop()
+    app = await App.start({ data })
+    await shows(['docs', 'late.md', 'plan.md', 'there.md'])
+    const [, garden] = await app.run('return window.api.spaces.list()')
+    assert.deepEqual([garden.id, garden.folder, garden.outside, garden.gone], [id, plans, true, false])
+    assert.equal(readFileSync(join(plans, 'docs/seeds.md'), 'utf8'), '# Seeds')
+
+    // Gone while it runs, with something else in its place, and back again.
+    renameSync(plans, join(other, 'Away'))
+    mkdirSync(plans)
+    await app.run('window.dispatchEvent(new Event("focus"))')
+    await until('the message', () => app.eval(`document.querySelector('.workspace [role=alert]')?.textContent.includes('is not there')`))
+    assert.match(await app.run(`return window.api.listDir(${JSON.stringify(plans)}).then(() => '', String)`), /outside your workspaces|can’t be found/)
+    assert.deepEqual(readdirSync(plans), [])
+    rmSync(plans, { recursive: true })
+    renameSync(join(other, 'Away'), plans)
+    await shows(['docs', 'late.md', 'plan.md', 'there.md'])
+    await app.eval(`document.querySelector('.space[aria-label="My workspace"]').click()`)
+  } finally { await app.stop(); for (const dir of [data, other]) rmSync(dir, { recursive: true, force: true }) }
+})

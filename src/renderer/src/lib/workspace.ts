@@ -98,7 +98,7 @@ async function show(root: Workspace) {
 }
 
 /** Which folder shows when the library is opened. The desktop app has several workspaces in it, see `spaces-host.ts`. */
-let chosen = async (library: Workspace): Promise<Workspace> => library
+let chosen = async (library: Workspace | null): Promise<Workspace | null> => library
 export const chooseWith = (fn: typeof chosen) => { chosen = fn }
 
 /** Shows the library in its new place. Open tabs and unfolded folders follow files that moved along. */
@@ -107,7 +107,7 @@ async function adopt({ moved, library }: LibraryChange) {
   const { expanded, root: before } = get()
   set({ library })
   let root: Workspace
-  try { root = await chosen(library) } catch (e) { showMissing(reason(e)); return library }
+  try { root = (await chosen(library)) ?? library } catch (e) { loseFolder(reason(e)); return library }
   keepIn(root.path)
   // Another workspace than the library itself comes along either way.
   const from = moved ?? (root.path !== library.path ? before?.path : undefined), to = moved ? library.path : root.path
@@ -126,13 +126,17 @@ let opening = 0
 /** Shows the library. */
 export async function openLibrary() {
   const turn = ++opening
+  let library: Workspace | null = null, why: unknown
+  try { library = await window.api.library() } catch (e) { why = e }
+  if (turn !== opening) return
+  set({ library })
   try {
-    const library = await window.api.library()
-    if (turn !== opening) return
-    set({ library })
+    // The open workspace can be somewhere else than a library that is not there.
     const root = await chosen(library)
-    if (turn === opening) await show(root)
-  } catch (e) { if (turn === opening) showMissing(reason(e)) }
+    if (turn !== opening) return
+    if (!root) return showMissing(reason(why))
+    await show(root)
+  } catch (e) { if (turn === opening) loseFolder(reason(e)) }
 }
 /** Shows the library of another workspace, on the web. Nothing of the one before may stay under its name while the new one is on its way. */
 export function changeWorkspace() {
@@ -143,6 +147,8 @@ export function changeWorkspace() {
 export const showFolder = async (path: string, name: string) => { if (get().root?.path !== path || get().error) await show({ path, name, isDefault: get().library?.isDefault ?? true }) }
 /** There is nothing to show. What is made meanwhile has no place either. */
 export function showMissing(error: string) { keepIn(''); set({ error }) }
+/** The folder of a workspace is not there. It is not listed again until it is found, so a late answer can't hide the reason. */
+export function loseFolder(error: string) { keepIn(''); set({ ...EMPTY, root: null, error }) }
 
 /** The folder of a workspace got another name or place. Tabs follow it, and so does the sidebar when it shows it. */
 export async function folderMoved(from: string, to: string) {
@@ -183,9 +189,9 @@ const shows = (path: string) => { const root = get().root?.path; return !!root &
 /** Expands every folder above `path` and selects it. */
 async function reveal(path: string) {
   if (!shows(path)) return
-  const root = get().root!.path, above: string[] = []
+  const root = get().root?.path, above: string[] = []
   // An AI app also works in workspaces that are not open.
-  if (!inside(path, root)) return
+  if (!root || !inside(path, root)) return
   for (let d = parentOf(path); d !== root && inside(d, root); d = parentOf(d)) above.push(d)
   set((s) => ({ expanded: new Set([...s.expanded, ...above]), selected: path }))
   await Promise.all([root, ...above].map(load))

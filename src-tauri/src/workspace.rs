@@ -1,8 +1,9 @@
-//! The library: the one folder all documents are kept in, shown in the sidebar. `library.rs` decides where it is.
-//! Every operation is confined to it after resolving symlinks.
+//! The library, which has the documents, shown in the sidebar, and the folders of local workspaces outside it.
+//! `library.rs` and the list of workspaces decide which folders these are, never the page. Every operation is confined to
+//! them after resolving symlinks.
 
 use crate::files::{self, file_name, OpenedFile};
-use crate::spaces::{self, Known};
+use crate::spaces::{self, Known, Outside};
 use crate::{library, AppState, Reply};
 use notify_debouncer_mini::notify::{Error as WatchError, RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{new_debouncer, DebouncedEventBatch, Debouncer};
@@ -18,7 +19,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 
-const OUTSIDE: &str = "That is outside your library.";
+const OUTSIDE: &str = "That is outside your workspaces.";
 
 /// Linux needs one watch per folder, so only listed folders are watched there. A recursive watch
 /// is a single system resource on macOS and Windows.
@@ -55,8 +56,9 @@ struct Folder {
     others: Known,
 }
 
+/// The library, and the folders outside it that were used so far.
 #[derive(Default)]
-pub struct Workspaces(Mutex<Option<Arc<Folder>>>);
+pub struct Workspaces(Mutex<Option<Arc<Folder>>>, Mutex<HashMap<PathBuf, Arc<Folder>>>);
 
 fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
@@ -220,7 +222,7 @@ impl Folder {
     fn item(&self, path: &Path) -> Reply<(PathBuf, PathBuf)> {
         let (shown, real) = self.locate(path)?;
         if shown == self.shown {
-            return Err("The library itself can’t be changed.".into());
+            return Err("This folder is a whole workspace. Change it in the list of workspaces.".into());
         }
         fs::symlink_metadata(&real).map_err(|e| explain(e, &file_name(&shown)))?;
         if self.is_workspace(&real) {
@@ -341,9 +343,15 @@ impl Folder {
         Ok((shown, self.entry_at(&to, &target)?))
     }
 
+    #[cfg(test)]
     fn move_to(&self, path: &Path, parent: &Path) -> Reply<(PathBuf, Entry)> {
+        self.move_into(path, self, parent)
+    }
+
+    /// `other` is the folder `parent` is in, which can be on another disk.
+    fn move_into(&self, path: &Path, other: &Folder, parent: &Path) -> Reply<(PathBuf, Entry)> {
         let (shown, real) = self.item(path)?;
-        let (to, target) = self.dir(parent)?;
+        let (dir, target) = other.dir(parent)?;
         if target.starts_with(&real) {
             return Err("A folder can’t be moved into itself.".into());
         }
@@ -352,11 +360,15 @@ impl Folder {
         if real.parent() == Some(&target) {
             return Ok((shown.clone(), self.entry_at(&shown, &real)?));
         }
-        let (to, target) = (to.join(name), target.join(name));
-        self.check_free(&target)?;
-        relocate(&real, &target)?;
+        let (to, new) = (dir.join(name), target.join(name));
+        other.check_free(&new)?;
+        match (rename_new(&real, &new), real.parent()) {
+            (Ok(()), _) => {}
+            (Err(e), Some(from)) if e.kind() == ErrorKind::CrossesDevices => library::move_some(from, &target, Some(&[(name.into(), name.into())]), || Ok(()))?,
+            _ => relocate(&real, &new)?,
+        }
         self.forget(&shown);
-        Ok((shown, self.entry_at(&to, &target)?))
+        Ok((shown, other.entry_at(&to, &new)?))
     }
 
     fn forget(&self, shown: &Path) {
@@ -390,9 +402,40 @@ fn current(app: &AppHandle) -> Reply<Arc<Folder>> {
     app.state::<Workspaces>().0.lock().unwrap().clone().ok_or_else(|| "Your library is not available.".into())
 }
 
-pub fn open(app: &AppHandle, path: &Path, is_default: bool) -> Reply<Workspace> {
+/// The folder outside the library that a path is in, if the list has one. Its mark is looked at each time, because the
+/// folder may be gone or another one may have taken its place.
+fn outside(open: &mut HashMap<PathBuf, Arc<Folder>>, places: &[(String, PathBuf)], path: &Path, start: impl Fn(&Path) -> Reply<Folder>) -> Option<Reply<Arc<Folder>>> {
+    open.retain(|p, _| places.iter().any(|(_, place)| place == p));
+    let (mark, place) = places.iter().find(|(_, place)| path.starts_with(place))?;
+    if !spaces::marked(place, mark) {
+        open.remove(place);
+        return Some(Err(format!("{} can’t be found.", place.display())));
+    }
+    if let Some(known) = open.get(place) {
+        return Some(Ok(known.clone()));
+    }
+    Some(start(place).map(|f| open.entry(place.clone()).or_insert(Arc::new(f)).clone()))
+}
+
+/// The folder that a path of the page may be in. Whether it is, the folder itself decides.
+fn around(app: &AppHandle, path: &Path) -> Reply<Arc<Folder>> {
+    let library = current(app);
+    if library.as_ref().is_ok_and(|l| path.starts_with(&l.shown) || path.starts_with(&l.real)) {
+        return library;
+    }
+    let places = app.state::<Outside>().lock().unwrap().clone();
+    let state = app.state::<Workspaces>();
+    let mut open = state.1.lock().unwrap();
+    outside(&mut open, &places, path, |place| start(app, place)).unwrap_or(library)
+}
+
+fn start(app: &AppHandle, path: &Path) -> Reply<Folder> {
     let handle = app.clone();
-    let folder = Folder::open(path, WATCH_EACH, app.state::<Known>().inner().clone(), move |dirs| { let _ = handle.emit_to("main", "workspace-change", dirs); })?;
+    Folder::open(path, WATCH_EACH, app.state::<Known>().inner().clone(), move |dirs| { let _ = handle.emit_to("main", "workspace-change", dirs); })
+}
+
+pub fn open(app: &AppHandle, path: &Path, is_default: bool) -> Reply<Workspace> {
+    let folder = start(app, path)?;
     let info = Workspace { is_default, ..folder.info() };
     *app.state::<Workspaces>().0.lock().unwrap() = Some(Arc::new(folder));
     Ok(info)
@@ -401,7 +444,7 @@ pub fn open(app: &AppHandle, path: &Path, is_default: bool) -> Reply<Workspace> 
 /// Saves a document that has no file yet, in `into` or else directly in the library. None when that is not possible, so
 /// the user can be asked for a place.
 pub fn keep(app: &AppHandle, into: Option<&Path>, name: &str, kind: &str, data: &[u8]) -> Option<PathBuf> {
-    let folder = current(app).ok()?;
+    let folder = into.map_or_else(|| current(app), |path| around(app, path)).ok()?;
     let entry = folder.add(into.unwrap_or(&folder.shown), name, kind, data).map_err(|e| eprintln!("Could not save “{name}” in the library: {e}")).ok()?;
     Some(entry.path.into())
 }
@@ -416,36 +459,36 @@ pub async fn library(app: AppHandle) -> Reply<Workspace> {
 
 #[tauri::command]
 pub async fn list_dir(app: AppHandle, path: PathBuf) -> Reply<Vec<Entry>> {
-    current(&app)?.list(&path)
+    around(&app, &path)?.list(&path)
 }
 
 #[tauri::command]
 pub async fn create_entry(app: AppHandle, parent: PathBuf, name: String, folder: bool) -> Reply<Entry> {
-    current(&app)?.create(&parent, &name, folder)
+    around(&app, &parent)?.create(&parent, &name, folder)
 }
 
 #[tauri::command]
 pub async fn create_document(app: AppHandle, parent: PathBuf, name: String, kind: String, content: String) -> Reply<Entry> {
-    current(&app)?.add(&parent, &name, &kind, content.as_bytes())
+    around(&app, &parent)?.add(&parent, &name, &kind, content.as_bytes())
 }
 
 #[tauri::command]
 pub async fn rename_entry(app: AppHandle, state: State<'_, AppState>, path: PathBuf, name: String) -> Reply<Entry> {
-    let (old, entry) = current(&app)?.rename(&path, &name)?;
+    let (old, entry) = around(&app, &path)?.rename(&path, &name)?;
     state.follow(&old, Some(Path::new(&entry.path)));
     Ok(entry)
 }
 
 #[tauri::command]
 pub async fn move_entry(app: AppHandle, state: State<'_, AppState>, path: PathBuf, new_parent: PathBuf) -> Reply<Entry> {
-    let (old, entry) = current(&app)?.move_to(&path, &new_parent)?;
+    let (old, entry) = around(&app, &path)?.move_into(&path, &*around(&app, &new_parent)?, &new_parent)?;
     state.follow(&old, Some(Path::new(&entry.path)));
     Ok(entry)
 }
 
 #[tauri::command]
 pub async fn trash_entry(app: AppHandle, state: State<'_, AppState>, path: PathBuf) -> Reply<()> {
-    let old = current(&app)?.trash(&path)?;
+    let old = around(&app, &path)?.trash(&path)?;
     state.follow(&old, None);
     Ok(())
 }
@@ -459,7 +502,7 @@ pub async fn confirm_trash(app: AppHandle, window: WebviewWindow, name: String, 
 
 #[tauri::command]
 pub async fn open_entry(app: AppHandle, state: State<'_, AppState>, path: PathBuf) -> Reply<OpenedFile> {
-    let (shown, _) = current(&app)?.resolve(&path)?;
+    let (shown, _) = around(&app, &path)?.resolve(&path)?;
     let doc = files::read_document(&shown)?;
     state.approve(&shown);
     Ok(doc)
@@ -468,7 +511,7 @@ pub async fn open_entry(app: AppHandle, state: State<'_, AppState>, path: PathBu
 /// The bytes of a file dragged from the sidebar, which counts as dropping it on the window.
 #[tauri::command]
 pub async fn read_entry(app: AppHandle, state: State<'_, AppState>, path: PathBuf) -> Reply<Response> {
-    let (shown, real) = current(&app)?.resolve(&path)?;
+    let (shown, real) = around(&app, &path)?.resolve(&path)?;
     let bytes = fs::read(real).map_err(|e| explain(e, &file_name(&shown)))?;
     state.approve(&shown);
     Ok(Response::new(bytes))
@@ -476,7 +519,7 @@ pub async fn read_entry(app: AppHandle, state: State<'_, AppState>, path: PathBu
 
 #[tauri::command]
 pub async fn reveal_entry(app: AppHandle, path: PathBuf) -> Reply<()> {
-    let (_, real) = current(&app)?.locate(&path)?;
+    let (_, real) = around(&app, &path)?.locate(&path)?;
     app.opener().reveal_item_in_dir(real).map_err(|e| e.to_string())
 }
 
@@ -557,6 +600,51 @@ mod tests {
         assert_eq!(fs::read_to_string(tmp.path().join("secret.md")).unwrap(), "secret");
         // The resolved form of a path inside the folder is the same place.
         assert_eq!(f.locate(&f.real.join("docs")).unwrap().0, f.shown.join("docs"));
+    }
+
+    #[test]
+    fn folders_outside_the_library_are_only_those_of_the_list() {
+        let (tmp, f, _rx) = setup(false);
+        let root = files::resolve(tmp.path());
+        let garden = root.join("Garden");
+        for dir in ["Garden/deep", "Garden 2", "Gardener"] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+            fs::write(root.join(dir).join("x.md"), "x").unwrap();
+        }
+        spaces::put_mark(&garden, "g").unwrap();
+        let places = vec![("g".to_string(), garden.clone())];
+        let mut open = HashMap::new();
+        let mut find = |places: &[(String, PathBuf)], path: &Path| outside(&mut open, places, path, |p| Folder::open(p, false, Known::default(), |_| {}));
+        let g = find(&places, &garden.join("deep")).unwrap().unwrap();
+        assert_eq!(names(&g, "deep"), [("x.md".into(), "markdown")]);
+        // Beside it, with a name that starts the same, or up and out again.
+        for path in ["Garden 2/x.md", "Gardener", "secret.md", ""] {
+            assert!(find(&places, &root.join(path)).is_none(), "{path}");
+        }
+        for path in ["../secret.md", "deep/../../Gardener/x.md", "deep/../../secret.md"] {
+            assert!(g.resolve(&garden.join(path)).is_err() && g.create(&garden.join(path), "y.md", false).is_err() && g.trash(&garden.join(path)).is_err(), "{path}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("Gardener"), garden.join("way out")).unwrap();
+            assert!(g.list(&garden.join("way out")).is_err() && g.resolve(&garden.join("way out/x.md")).is_err() && g.move_into(&garden.join("deep/x.md"), &g, &garden.join("way out")).is_err());
+        }
+        assert!(g.trash(&garden).is_err() && g.rename(&garden, "Beds").is_err(), "the folder itself is not an item");
+
+        // From one workspace to another, and back.
+        let (_, there) = f.move_into(&f.shown.join("docs"), &g, &garden).unwrap();
+        assert_eq!((Path::new(&there.path), f.shown.join("docs").exists()), (garden.join("docs").as_path(), false));
+        g.move_into(&garden.join("docs"), &f, &f.shown).unwrap();
+        assert!(f.shown.join("docs/note.md").exists());
+
+        // Taken off the list, it is out of reach at once.
+        assert!(find(&[], &garden).is_none());
+        assert!(find(&places, &garden).unwrap().is_ok());
+        // Another folder in its place is not it.
+        fs::rename(&garden, root.join("Moved")).unwrap();
+        fs::create_dir(&garden).unwrap();
+        fs::write(garden.join("private.md"), "p").unwrap();
+        assert!(find(&places, &garden.join("private.md")).unwrap().is_err());
     }
 
     #[cfg(unix)]

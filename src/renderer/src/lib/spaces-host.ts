@@ -3,7 +3,7 @@ import type { SpaceInfo, SpaceSize } from '../../../shared/api'
 import { detach, relocate, toast, useDocs } from './docs'
 import { connectSpaces, useSpaces, type Space } from './spaces'
 import { useSync } from './sync'
-import { attempt, changeLibrary, chooseWith, folderMoved, reason, rebase, showFolder, showMissing, toggleSidebar, useWorkspace } from './workspace'
+import { attempt, changeLibrary, chooseWith, folderMoved, loseFolder, reason, rebase, showFolder, showMissing, toggleSidebar, useWorkspace } from './workspace'
 
 /**
  * Fills the list of workspaces in the desktop app. Rust says which ones there are and where their folders are. Here is which one
@@ -14,7 +14,7 @@ const MINE = 'mine', KEY = 'workspace'
 
 /** What the person is asked about a workspace. */
 export type Question =
-  | ({ what: 'cloud'; id: string; name: string; email: string; mine: boolean } & SpaceSize)
+  | ({ what: 'cloud'; id: string; name: string; email: string; mine: boolean; place: string | null } & SpaceSize)
   | { what: 'local'; id: string; name: string; unsent: number }
   | { what: 'new'; email: string }
 export const useQuestion = create<{ question: Question | null }>(() => ({ question: null }))
@@ -42,11 +42,16 @@ export function calm(again: () => void, now: () => number = Date.now) {
   }
 }
 
-const missing = (s: SpaceInfo) => `Its folder is not in your library any more. Put it back, or ${s.kind === 'local' ? 'take the workspace off the list' : 'remove the workspace from this computer and download it again'}.`
+const missing = (s: SpaceInfo) => s.outside ? `${s.place} is not there. If it is on a disk that isn’t connected, connect it. If it was moved, choose it again.`
+  : `Its folder is not in your library any more. Put it back, ${s.kind === 'local' ? 'or choose it where it is now' : 'or remove the workspace from this computer and download it again'}.`
 
 let all: SpaceInfo[] = [], open = MINE
 /** Ids in the cloud of workspaces whose folder is being made. */
 const coming = new Set<string>()
+/** Whether the library was opened, or it is known why that is not possible. */
+let begun = false
+/** While the folder of one changes, nobody knows whether its files go along, so what is heard of it waits here. */
+let changing: { heard: SpaceInfo[] | null } | null = null
 /** What was asked for before signing in. */
 let waiting: (() => void) | null = null
 
@@ -59,14 +64,14 @@ function draw() {
   const list = all.map((s): Space => {
     const arrives = coming.has(s.id), works = busy(s.id, s.state === 'busy')
     return {
-      id: s.id, name: s.name, kind: s.kind, role: s.role ?? undefined, away: s.away && !arrives, home: s.id === MINE, out: s.out, gone: s.gone,
+      id: s.id, name: s.name, kind: s.kind, role: s.role ?? undefined, away: s.away && !arrives, home: s.id === MINE, elsewhere: s.id === MINE ? useWorkspace.getState().library?.isDefault === false : s.outside, out: s.out, gone: s.gone,
       state: arrives || works ? 'busy' : s.state === 'busy' ? undefined : (s.state ?? undefined), copies: s.copies, moving: s.moving ?? undefined
     }
   })
   useSpaces.setState({ list, open })
 }
 
-const show = (s: SpaceInfo) => (s.folder ? showFolder(s.folder, s.name) : Promise.resolve(showMissing(s.gone ? missing(s) : 'Your library is not available.')))
+const show = (s: SpaceInfo) => (s.folder ? showFolder(s.folder, s.name) : Promise.resolve(s.gone ? loseFolder(missing(s)) : showMissing('Your library is not available.')))
 
 /** Shows the files of a workspace. Tabs stay as they are. */
 export async function choose(id: string) {
@@ -75,16 +80,18 @@ export async function choose(id: string) {
   localStorage.setItem(KEY, open)
   draw()
   // Until the library was opened there is nothing to show, and then it asks which one.
-  if (s && useWorkspace.getState().library) await show(s)
+  if (s && begun) await show(s)
 }
 
-function take(next: SpaceInfo[]) {
+/** `left` is one whose files stayed where they were. */
+function take(next: SpaceInfo[], left?: string) {
+  if (changing) { changing.heard = next; return }
   const before = all
   all = next
   for (const s of next) {
-    const old = before.find((b) => b.id === s.id)
+    const old = before.find((b) => b.id === s.id), from = old?.folder ?? old?.place
     // Where the library itself goes is known to whoever moves it, and whether its files go along.
-    if (s.id !== MINE && old?.folder && s.folder && old.folder !== s.folder) void folderMoved(old.folder, s.folder)
+    if (s.id !== MINE && s.id !== left && from && s.folder && from !== s.folder) void folderMoved(from, s.folder)
   }
   const now = find(open), was = before.find((b) => b.id === open)
   // One that was away gets another id with its folder.
@@ -95,7 +102,15 @@ function take(next: SpaceInfo[]) {
     open = next
   }
   draw()
-  if (now && was && now.gone !== was.gone) void show(now)
+  if (now && was && (now.gone !== was.gone || (now.id === left && begun))) void show(now)
+  watchGone()
+}
+
+let again: ReturnType<typeof setTimeout> | undefined
+/** Nothing says when a disk is connected, so it is looked for while a folder on one is missing. */
+function watchGone() {
+  clearTimeout(again)
+  if (all.some((s) => s.gone && s.outside)) again = setTimeout(() => void refreshSpaces().catch(watchGone), 4000)
 }
 export const refreshSpaces = async () => take(await window.api.spaces!.list())
 
@@ -153,6 +168,19 @@ export async function keepLocal(id: string) {
   await choose(id)
 }
 
+/** Rust asks for the folder, and whether the files go along. Tabs follow those that do. */
+async function changeFolder(id: string, toDefault: boolean) {
+  if (id === MINE) return void (await changeLibrary(toDefault))
+  if (changing) return
+  const waits = (changing = { heard: null as SpaceInfo[] | null })
+  let done: { moved: boolean } | null = null
+  try { done = await window.api.spaces!.changeFolder(id, toDefault) } finally {
+    changing = null
+    if (waits.heard) take(waits.heard, done && !done.moved ? id : undefined)
+  }
+  if (done) take(await window.api.spaces!.list(), done.moved ? undefined : id)
+}
+
 /** Makes one from the File menu, with its name ready to type. */
 export async function newSpace() {
   if (useWorkspace.getState().collapsed) toggleSidebar()
@@ -175,7 +203,7 @@ function of(path: string): string | null {
   return around.sort((a, b) => b.folder!.length - a.folder!.length)[0]?.id ?? null
 }
 
-/** What can be done depends on whether somebody is signed in, and on where the library is. */
+/** What can be done depends on whether somebody is signed in. */
 function connect() {
   const cloud = !!window.api.sync, name = (id: string) => find(id)?.name ?? ''
   connectSpaces({
@@ -184,7 +212,7 @@ function connect() {
     newLocal: async () => { const { id } = await createLocal(); await choose(id); return id },
     ...(cloud && {
       newCloud: () => signedIn(() => ask({ what: 'new', email: email() })),
-      makeCloud: (id) => signedIn(() => void attempt(window.api.spaces!.measure(id).then((size) => ask({ what: 'cloud', id, name: name(id), email: email(), mine: id === MINE, ...size })))),
+      makeCloud: (id) => signedIn(() => void attempt(window.api.spaces!.measure(id).then((size) => ask({ what: 'cloud', id, name: name(id), email: email(), mine: id === MINE, place: find(id)?.outside ? find(id)!.place : null, ...size })))),
       explain: () => useSync.setState({ open: true })
     }),
     ...(cloud && !useSync.getState().status?.user && { signIn: () => signedIn(() => {}) }),
@@ -193,8 +221,8 @@ function connect() {
     trash: (id) => void attempt(remove(id)),
     reveal: (id) => { const folder = find(id)?.folder; if (folder) void attempt(window.api.revealEntry(folder)) },
     browse: (id) => { const there = find(id)?.cloud; if (there) void attempt(window.api.spaces!.browse(there)) },
-    changeFolder: () => void attempt(changeLibrary()),
-    ...(useWorkspace.getState().library?.isDefault === false && { usualFolder: () => void attempt(changeLibrary(true)) })
+    changeFolder: (id) => void attempt(changeFolder(id, false)),
+    usualFolder: (id) => void attempt(changeFolder(id, true))
   }, of)
 }
 
@@ -204,17 +232,18 @@ export function startSpaces(): () => void {
   connect()
   chooseWith(async (library) => {
     await refreshSpaces()
+    begun = true
     const s = openSpace()
-    if (!s || s.id === MINE) return library
+    if (!s || s.id === MINE || (!library && !s.outside)) return library
     if (!s.folder) throw new Error(missing(s))
-    return { path: s.folder, name: s.name, isDefault: library.isDefault }
+    return { path: s.folder, name: s.name, isDefault: library?.isDefault ?? true }
   })
   // A person can rename, move and delete folders with other programs.
   const check = () => void refreshSpaces().catch(() => {})
   const off = [
     window.api.spaces!.onList(take),
     window.api.onWorkspaceChange((dirs) => { if (all.some((s) => s.folder && dirs.includes(s.folder))) check() }),
-    useWorkspace.subscribe((s, before) => { if (s.library?.isDefault !== before.library?.isDefault) connect() }),
+    useWorkspace.subscribe((s, before) => { if (s.library?.isDefault !== before.library?.isDefault) draw() }),
     useSync.subscribe((s, before) => {
       if (s.status?.user?.id !== before.status?.user?.id) connect()
       const next = waiting, state = s.status?.state
@@ -224,5 +253,5 @@ export function startSpaces(): () => void {
     })
   ]
   window.addEventListener('focus', check)
-  return () => { off.forEach((f) => f()); window.removeEventListener('focus', check) }
+  return () => { off.forEach((f) => f()); clearTimeout(again); window.removeEventListener('focus', check) }
 }

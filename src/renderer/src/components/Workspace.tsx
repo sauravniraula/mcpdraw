@@ -196,7 +196,7 @@ export function Workspace({ onShare, onInvite }: { onShare?: (path: string) => v
         <div className="workspace-state" role="alert">
           <strong>{space?.gone ? `“${space.name}” can’t be found` : `${web ? 'This workspace' : 'Your library'} can’t be shown`}</strong>
           <p>{error}</p>
-          <div className="actions"><button className="button" onClick={() => void openLibrary()}>Try again</button>{!web && !space?.gone && <button className="button" onClick={() => void attempt(changeLibrary())}>Change folder…</button>}</div>
+          <div className="actions"><button className="button" onClick={() => void openLibrary()}>Try again</button>{space?.gone ? space.kind === 'local' && on?.changeFolder && <button className="button" onClick={() => on.changeFolder!(space.id)}>Choose folder…</button> : !web && <button className="button" onClick={() => void attempt(changeLibrary())}>Change folder…</button>}</div>
         </div>
       )}
     </aside>
@@ -244,7 +244,7 @@ export function Workspace({ onShare, onInvite }: { onShare?: (path: string) => v
         ...(web ? [] : [{ label: mac ? 'Reveal in Finder' : 'Show in file manager', run: () => attempt(window.api.revealEntry(e?.path ?? root.path)) }])
       ],
       e ? (changes ? [{ label: 'Move to trash', run: () => attempt(confirmAndTrash(e)), danger: true }] : [])
-        : [{ label: 'Refresh', run: () => refresh() }, ...(web || (space && !space.home) ? [] : [{ label: 'Change folder…', run: () => attempt(changeLibrary()) }, ...(root.isDefault ? [] : [{ label: 'Use default folder', run: () => attempt(changeLibrary(true)) }])])]
+        : [{ label: 'Refresh', run: () => refresh() }, ...(space?.kind === 'local' && on?.changeFolder ? [{ label: 'Change folder…', run: () => on.changeFolder!(space.id) }, ...(space.elsewhere ? [{ label: 'Use default folder', run: () => on.usualFolder?.(space.id) }] : [])] : [])]
     ]
     return groups.filter((g) => g.length).flatMap((g, i) => (i ? [null, ...g] : g))
   }

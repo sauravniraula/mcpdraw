@@ -102,6 +102,7 @@ export const tauriApi: Api = {
     onList: on('spaces'),
     create: (name) => invoke('spaces_create', { name: name ?? null }),
     rename: (id, name) => invoke('spaces_rename', { id, name }),
+    changeFolder: (id, toDefault) => invoke('spaces_change_folder', { id, default: toDefault }),
     measure: (id) => invoke('spaces_measure', { id }),
     makeCloud: (id) => invoke('spaces_make_cloud', { id }),
     createCloud: (name) => invoke('spaces_create_cloud', { name }),
