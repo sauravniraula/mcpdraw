@@ -34,26 +34,44 @@ const FORGETS: u64 = 20 * 24 * 60 * 60 * 1000;
 const CONFLICTS_KEPT: usize = 50;
 
 /// Enough of a file on the disk to notice a change without reading it.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default)]
 pub struct Seen {
     size: u64,
     /// Nanoseconds since 1970. 0 in `Item` when the disk only keeps coarse times, so the file is read once more.
     time: i64,
     /// The number of the file on its disk, which stays when it is renamed. 0 where there is none.
     node: u64,
+    /// When the file was made, where its number alone does not say that it is the same one.
+    #[serde(default)]
+    born: i64,
+    /// It had changed so shortly before that another change could still get the same time.
+    #[serde(skip)]
+    fresh: bool,
 }
+
+impl PartialEq for Seen {
+    fn eq(&self, other: &Seen) -> bool {
+        (self.size, self.time, self.node, self.born) == (other.size, other.time, other.node, other.born)
+    }
+}
+
+/// The clock of files moves in steps, on Linux of up to 10 ms.
+const TICK: i64 = 20_000_000;
 
 impl Seen {
     fn of(meta: &fs::Metadata) -> Seen {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            Seen { size: if meta.is_dir() { 0 } else { meta.len() }, time: if meta.is_dir() { 0 } else { nanos(meta.mtime(), meta.mtime_nsec()) }, node: meta.ino() }
+            let time = if meta.is_dir() { 0 } else { nanos(meta.mtime(), meta.mtime_nsec()) };
+            // Linux gives the number of a deleted file to the next new one. A Mac does not, and changes the other time now and then.
+            let born = if cfg!(target_os = "macos") { 0 } else { meta.created().map_or(0, since_1970) };
+            Seen { size: if meta.is_dir() { 0 } else { meta.len() }, time, node: meta.ino(), born, fresh: is_fresh(time) }
         }
         #[cfg(not(unix))]
         {
-            let time = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as i64);
-            Seen { size: if meta.is_dir() { 0 } else { meta.len() }, time: if meta.is_dir() { 0 } else { time }, node: 0 }
+            let time = if meta.is_dir() { 0 } else { meta.modified().map_or(0, since_1970) };
+            Seen { size: if meta.is_dir() { 0 } else { meta.len() }, time, node: 0, born: 0, fresh: is_fresh(time) }
         }
     }
 
@@ -61,10 +79,35 @@ impl Seen {
         fs::symlink_metadata(path).ok().filter(|m| !m.is_symlink()).map(|m| Seen::of(&m))
     }
 
-    /// On a disk with coarse times another change could follow within the same tick.
+    /// On a disk with coarse times, or right after a change, another one could follow within the same tick.
     fn kept(self) -> Seen {
-        if self.time % 10_000_000 == 0 { Seen { time: 0, ..self } } else { self }
+        if self.fresh || self.time % 10_000_000 == 0 { Seen { time: 0, ..self } } else { self }
     }
+
+    /// Whether it is the same file or folder, whatever its name and content are now.
+    fn is_same(&self, other: &Seen) -> bool {
+        self.node != 0 && self.node == other.node && self.born == other.born && (self.born != 0 || cfg!(target_os = "macos"))
+    }
+}
+
+fn since_1970(time: std::time::SystemTime) -> i64 {
+    time.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i64)
+}
+
+/// When anything about a file last changed.
+#[cfg(unix)]
+fn changed_at(meta: &fs::Metadata) -> i64 {
+    use std::os::unix::fs::MetadataExt;
+    nanos(meta.mtime(), meta.mtime_nsec()).max(nanos(meta.ctime(), meta.ctime_nsec()))
+}
+#[cfg(not(unix))]
+fn changed_at(_: &fs::Metadata) -> i64 {
+    0
+}
+
+/// Asked when a file is looked at. What follows takes a while, and by then it would seem to be old.
+fn is_fresh(time: i64) -> bool {
+    time > since_1970(std::time::SystemTime::now()) - TICK
 }
 
 #[cfg(unix)]
@@ -382,14 +425,22 @@ impl Disk {
                     disk.notes.push(format!("“{path}” is not synced here. It is, or was copied from, the folder of a workspace itself."));
                     disk.off.insert(k);
                 } else {
-                    #[cfg(unix)]
-                    let changed = { use std::os::unix::fs::MetadataExt; nanos(meta.mtime(), meta.mtime_nsec()).max(nanos(meta.ctime(), meta.ctime_nsec())) };
-                    #[cfg(not(unix))]
-                    let changed = 0;
                     if meta.is_dir() {
                         todo.push(path.clone());
                     }
-                    disk.all.insert(k, Found { path, folder: meta.is_dir(), seen: Seen::of(&meta), changed });
+                    disk.all.insert(k, Found { path, folder: meta.is_dir(), seen: Seen::of(&meta), changed: changed_at(&meta) });
+                }
+            }
+        }
+        // Once the clock has gone on, whatever is written while this run works gets another time, and is noticed.
+        let soon = since_1970(std::time::SystemTime::now()) + TICK;
+        if disk.all.values().any(|f| f.seen.fresh && f.seen.time < soon) {
+            std::thread::sleep(Duration::from_nanos(TICK as u64));
+            for found in disk.all.values_mut().filter(|f| f.seen.fresh) {
+                if let Ok(meta) = fs::symlink_metadata(root.join(&found.path)) {
+                    if meta.is_file() {
+                        (found.seen, found.changed) = (Seen::of(&meta), changed_at(&meta));
+                    }
                 }
             }
         }
@@ -723,7 +774,7 @@ impl Run<'_> {
                 if !item.folder || self.at.contains_key(id) {
                     continue;
                 }
-                if let Some(k) = folders.get(&item.seen.node).filter(|k| !self.who.contains_key(*k)).cloned() {
+                if let Some(k) = folders.get(&item.seen.node).filter(|k| !self.who.contains_key(*k) && item.seen.is_same(&self.disk.all[*k].seen)).cloned() {
                     self.claim(id, k);
                     found = true;
                 }
@@ -741,7 +792,7 @@ impl Run<'_> {
         let files = numbers(&self.disk, false);
         for id in &missing {
             let item = &self.f.items[id];
-            if let Some(k) = files.get(&item.seen.node).filter(|k| !self.who.contains_key(*k) && fits(item, k)).cloned() {
+            if let Some(k) = files.get(&item.seen.node).filter(|k| !self.who.contains_key(*k) && item.seen.is_same(&self.disk.all[*k].seen) && fits(item, k)).cloned() {
                 self.claim(id, k);
             }
         }
@@ -776,7 +827,9 @@ impl Run<'_> {
             }
         }
         let hash = hash_file(&self.full(&found.path)?).map_err(|e| files::explain(&e))?;
-        self.f.memory.hashes.insert(key.into(), (found.seen, hash.clone()));
+        if !found.seen.fresh {
+            self.f.memory.hashes.insert(key.into(), (found.seen, hash.clone()));
+        }
         Ok(hash)
     }
 

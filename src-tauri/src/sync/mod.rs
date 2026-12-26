@@ -163,6 +163,8 @@ struct Core {
     wake: Notify,
     /// The person asked for a run.
     hurry: AtomicBool,
+    /// It should look at everything again, also at what was fine or refused a moment ago.
+    afresh: AtomicBool,
     /// Something changed in a synced folder.
     changed: Arc<AtomicBool>,
     watcher: Mutex<Option<(Vec<PathBuf>, Debouncer<RecommendedWatcher>)>>,
@@ -183,7 +185,7 @@ enum Ended {
 impl Core {
     fn new(host: Host, server: Reply<Url>, place: Place) -> Arc<Core> {
         let shown = Status { state: "signed-out", user: None, code: None, link: None, error: None, last_synced: None, workspaces: vec![], conflicts: vec![] };
-        Arc::new(Core { host, server, place, store: Default::default(), shown: Mutex::new(shown), rows: Default::default(), ready: tokio::sync::watch::Sender::new(false), stop: Default::default(), asking: Default::default(), wake: Notify::new(), hurry: AtomicBool::new(false), changed: Arc::new(AtomicBool::new(true)), watcher: Default::default(), quiet: engine::QUIET, second: Duration::from_secs(1) })
+        Arc::new(Core { host, server, place, store: Default::default(), shown: Mutex::new(shown), rows: Default::default(), ready: tokio::sync::watch::Sender::new(false), stop: Default::default(), asking: Default::default(), wake: Notify::new(), hurry: AtomicBool::new(false), afresh: AtomicBool::new(false), changed: Arc::new(AtomicBool::new(true)), watcher: Default::default(), quiet: engine::QUIET, second: Duration::from_secs(1) })
     }
 
     fn file(&self) -> PathBuf {
@@ -660,6 +662,10 @@ impl Core {
                 continue;
             }
             let mut store = self.store.clone().lock_owned().await;
+            if self.afresh.swap(false, SeqCst) {
+                store.folders.values_mut().for_each(Folder::retry);
+                store.listed = None;
+            }
             let ended = self.round(&mut store, fetch).await;
             local = None;
             match ended {
@@ -807,11 +813,8 @@ impl Core {
         if self.status().user.is_none() {
             return self.status();
         }
-        // Not when a run is on already: it would only start from the beginning.
-        if let Ok(mut store) = self.store.try_lock() {
-            store.folders.values_mut().for_each(Folder::retry);
-            store.listed = None;
-        }
+        // A run that is on already is not ended for it. The next one follows at once.
+        self.afresh.store(true, SeqCst);
         self.changed.store(true, SeqCst);
         self.busy_all();
         self.again();

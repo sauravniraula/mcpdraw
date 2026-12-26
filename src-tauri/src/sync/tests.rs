@@ -619,6 +619,26 @@ async fn work_that_goes_on_during_a_download_is_kept() {
 }
 
 #[tokio::test]
+async fn quick_work_during_a_download_is_kept() {
+    let server = Server::start().await;
+    let mut a = Computer::new(&server, "maya");
+    for i in 0..15 {
+        let (base, theirs, mine) = (format!("base {i:02}"), format!("them {i:02}"), format!("mine {i:02}"));
+        a.put("note.md", &base);
+        a.sync().await;
+        server.put("note.md", &theirs);
+        // Saved right before sync looks, and once more with the same size while it downloads.
+        a.put("note.md", &base);
+        let note = a.at("note.md");
+        let text = mine.clone();
+        server.with(|c| c.meanwhile = Some(Box::new(move || fs::write(note, text).unwrap())));
+        a.sync().await;
+        let all = same(&server, &mut [&mut a]).await;
+        assert!(all.values().any(|v| *v == mine) && all.values().any(|v| *v == theirs), "{i}: {all:?}");
+    }
+}
+
+#[tokio::test]
 async fn an_edit_wins_over_a_deletion() {
     let server = Server::start().await;
     let mut a = Computer::new(&server, "maya");
@@ -669,6 +689,41 @@ async fn an_edit_at_the_moment_of_a_deletion_comes_back() {
     server.with(|c| c.late = Some("2"));
     a.sync().await;
     assert_eq!(same(&server, &mut [&mut a]).await, tree([("note.md", "2")]));
+}
+
+#[tokio::test]
+async fn a_change_within_the_same_tick_is_noticed() {
+    let server = Server::start().await;
+    let mut a = Computer::new(&server, "maya");
+    // Both writes get the same time, as on Linux when they are a few milliseconds apart.
+    let time = SystemTime::now() + Duration::from_secs(60);
+    for text in ["1", "2", "3"] {
+        a.put("note.md", text);
+        fs::File::options().write(true).open(a.at("note.md")).unwrap().set_modified(time).unwrap();
+        a.sync().await;
+        assert_eq!(server.tree()["note.md"], text);
+    }
+}
+
+/// Most disks of Linux give the number of a deleted file to the next one.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_new_file_is_not_the_deleted_one_renamed() {
+    let server = Server::start().await;
+    let mut a = Computer::new(&server, "maya");
+    for i in 0..20 {
+        let (old, new) = (format!("old {i}.md"), format!("new {i}.md"));
+        a.put(&old, "secret");
+        a.sync().await;
+        let id = server.with(|c| c.id(&old));
+        tokio::time::sleep(Duration::from_millis(12)).await;
+        a.rm(&old);
+        a.put(&new, "something else");
+        a.sync().await;
+        assert_ne!(server.with(|c| c.id(&new)), id, "a link to the old one would show the new one");
+        a.rm(&new);
+        a.sync().await;
+    }
 }
 
 #[tokio::test]
@@ -1157,11 +1212,14 @@ impl Desk {
     }
     /// Asks for a run until it has taken notice of what changed.
     async fn asking(&self, what: &str, check: impl Fn(&Status) -> bool) {
-        for _ in 0..100 {
+        for _ in 0..10 {
             self.core.now().await;
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            if check(&self.core.status()) {
-                return;
+            // Asked again and again, a slow computer would never come to rest.
+            for _ in 0..50 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                if check(&self.core.status()) {
+                    return;
+                }
             }
         }
         panic!("asked for {what}, found {:?}", self.core.status());
@@ -1905,6 +1963,20 @@ async fn makes_and_renames_workspaces_of_the_cloud() {
     let id = d.row("no-slash").await.cloud.unwrap();
     d.core.browse(&id).unwrap();
     assert_eq!(d.opened.lock().unwrap().last(), Some(&format!("{}w/made3", server.url())));
+}
+
+#[tokio::test]
+async fn asking_during_a_run_is_not_forgotten() {
+    let server = Server::start().await;
+    let d = Desk::new(&server);
+    d.sign_in(&server, "maya").await;
+    d.rest_or_idle().await;
+    server.with(|c| c.roles.insert(("maya".into(), WS.into()), "viewer".into()));
+    // As a run has it while it is at work.
+    let run = d.core.store.clone().lock_owned().await;
+    d.core.now().await;
+    drop(run);
+    d.until("the new role", |s| s.workspaces.iter().any(|w| w.workspace.role == "viewer")).await;
 }
 
 #[tokio::test]
