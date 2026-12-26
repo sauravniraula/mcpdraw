@@ -22,8 +22,14 @@ export interface Space {
   copies?: number
   /** The first download, or the upload when it becomes a cloud workspace. */
   moving?: { what: 'down' | 'up'; done: number; of: number }
-  /** The last local workspace, or a cloud one that nobody else owns. Neither can be left without. */
+  /** A cloud workspace that nobody else owns, so it can't be left. */
   last?: boolean
+  /** Desktop: the library itself. It is always there, and where it is can be changed. */
+  home?: boolean
+  /** Desktop: kept here for an account that is not signed in, so it is not synced. */
+  out?: boolean
+  /** Desktop: its folder is not in the library any more. */
+  gone?: boolean
 }
 
 /** What the host can do. What it leaves out is not offered. */
@@ -34,7 +40,7 @@ export interface SpaceActions {
   /** Makes one with a name that is free, opens it and returns its id. The name is typed right after. */
   newLocal?(): Promise<string>
   /** Asks for the name, or for signing in first. */
-  newCloud(): void
+  newCloud?(): void
   /** Desktop, signed out: the way to the cloud workspaces. */
   signIn?(): void
   makeCloud?(id: string): void
@@ -42,6 +48,9 @@ export interface SpaceActions {
   remove?(id: string): void
   trash?(id: string): void
   reveal?(id: string): void
+  /** Another place for the library with all workspaces in it, or the usual one again. */
+  changeFolder?(): void
+  usualFolder?(): void
   browse?(id: string): void
   /** Opens the sync dialog, which has the reason and the way out. */
   explain?(id: string): void
@@ -70,7 +79,8 @@ export const copiesIn = (n: number) => `${n} ${n === 1 ? 'file' : 'files'} chang
 
 /** What the mark of a row means. Empty when it has none. */
 export function wordsFor(s: Space, web: boolean): string {
+  if (s.gone) return 'Its folder is missing'
   const states = { busy: 'Syncing', offline: 'Offline. Changes are sent later', look: copiesIn(s.copies ?? 1), error: 'Sync needs attention' }
-  const kind = web || s.kind === 'local' ? '' : s.moving ? (s.moving.what === 'up' ? 'Uploading' : 'Downloading') : s.away ? 'In the cloud, not on this computer' : s.state ? states[s.state] : 'In the cloud, up to date'
+  const kind = web || s.kind === 'local' ? '' : s.moving ? (s.moving.what === 'up' ? 'Uploading' : 'Downloading') : s.away ? 'In the cloud, not on this computer' : s.out ? 'Not synced while you are signed out of its account' : s.state ? states[s.state] : 'In the cloud, up to date'
   return [kind, s.role === 'viewer' ? 'View only' : ''].filter(Boolean).join('. ')
 }

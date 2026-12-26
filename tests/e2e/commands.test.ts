@@ -27,7 +27,7 @@ test('offers a small, well-described set of tools', async ({ app }) => {
 
 test('works with a page that was never shown and has no tabs', async ({ app, page }) => {
   await app.hide()
-  expect(await app.call('get_status')).toEqual({ documents: [], library: null, panels: { files: false, layers: true, properties: true }, theme: 'system', auto_save: false })
+  expect(await app.call('get_status')).toEqual({ documents: [], library: null, workspaces: [{ id: 'mine', name: 'My workspace', kind: 'local', folder: null, open: true }], panels: { files: false, layers: true, properties: true }, theme: 'system', auto_save: false })
   for (const [name, args] of [['get_board', {}], ['read_text', {}], ['save_document', {}], ['take_picture', {}], ['close_document', {}], ['undo_redo', { action: 'undo' }], ['create_elements', { elements: [{ type: 'frame' }] }]] as const)
     await expect(app.call(name, args), name).rejects.toThrow('No document is open')
   await app.call('show_window')

@@ -2,6 +2,7 @@
 //! Every operation is confined to it after resolving symlinks.
 
 use crate::files::{self, file_name, OpenedFile};
+use crate::spaces::{self, Known};
 use crate::{library, AppState, Reply};
 use notify_debouncer_mini::notify::{Error as WatchError, RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{new_debouncer, DebouncedEventBatch, Debouncer};
@@ -50,6 +51,8 @@ struct Folder {
     listed: Listed,
     watcher: Mutex<Option<Debouncer<RecommendedWatcher>>>,
     watch_each: bool,
+    /// The folders of the other workspaces, which are not shown as part of the library.
+    others: Known,
 }
 
 #[derive(Default)]
@@ -127,7 +130,7 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// True when `to` is `from` in other letter case on a volume that ignores case.
-fn same_but_case(from: &Path, to: &Path) -> bool {
+pub fn same_but_case(from: &Path, to: &Path) -> bool {
     let (a, b) = (file_name(from), file_name(to));
     let listed = || fs::read_dir(to.parent()?).ok().map(|mut d| d.any(|e| e.is_ok_and(|e| Some(e.file_name().as_os_str()) == to.file_name())));
     from.parent() == to.parent() && a != b && a.to_lowercase() == b.to_lowercase() && listed() == Some(false)
@@ -145,7 +148,7 @@ pub fn relocate(from: &Path, to: &Path) -> Reply<()> {
 }
 
 impl Folder {
-    fn open(path: &Path, watch_each: bool, changed: impl Fn(Vec<String>) + Send + 'static) -> Reply<Self> {
+    fn open(path: &Path, watch_each: bool, others: Known, changed: impl Fn(Vec<String>) + Send + 'static) -> Reply<Self> {
         let shown: PathBuf = std::path::absolute(path).map_err(|e| e.to_string())?.components().collect();
         let real = fs::canonicalize(&shown).map_err(|e| explain(e, &file_name(&shown)))?;
         if !real.is_dir() {
@@ -177,7 +180,7 @@ impl Folder {
         });
         // The folder still works without live updates: the page also refreshes when it gets focus.
         let watcher = watcher.map_err(|e| eprintln!("Could not watch {}: {e}", real.display())).ok();
-        Ok(Self { shown, real, listed, watcher: Mutex::new(watcher), watch_each })
+        Ok(Self { shown, real, listed, watcher: Mutex::new(watcher), watch_each, others })
     }
 
     fn info(&self) -> Workspace {
@@ -220,7 +223,21 @@ impl Folder {
             return Err("The library itself can’t be changed.".into());
         }
         fs::symlink_metadata(&real).map_err(|e| explain(e, &file_name(&shown)))?;
+        if self.is_workspace(&real) {
+            return Err(format!("“{}” is the folder of a workspace. Change it in the list of workspaces.", file_name(&shown)));
+        }
         Ok((shown, real))
+    }
+
+    /// Whether something directly in the library is the folder of another workspace, or would take its name.
+    fn is_workspace(&self, real: &Path) -> bool {
+        let name = spaces::key(&file_name(real));
+        real.parent() == Some(&self.real) && spaces::taken(&self.real, &self.others).iter().any(|n| spaces::key(n) == name)
+    }
+
+    /// The person can't see what is in the way there, so it is said.
+    fn check_free(&self, real: &Path) -> Reply<()> {
+        if self.is_workspace(real) { Err(format!("A workspace has a folder with the name “{}”. Choose another name.", file_name(real))) } else { Ok(()) }
     }
 
     fn entry(&self, shown: &Path, real: &Path, kind: fs::FileType) -> Entry {
@@ -255,12 +272,13 @@ impl Folder {
             }
         }
         let read = fs::read_dir(&real).map_err(|e| explain(e, &file_name(&shown)))?;
+        let others = if real == self.real { spaces::taken(&real, &self.others) } else { HashSet::new() };
         Ok(read
             .filter_map(|e| {
                 let e = e.ok()?;
                 // A name that isn't Unicode can't make the round trip through the page.
                 let name = e.file_name().into_string().ok()?;
-                (!is_noise(&name)).then(|| Some(self.entry(&shown.join(&name), &e.path(), e.file_type().ok()?)))?
+                (!is_noise(&name) && !others.contains(&name)).then(|| Some(self.entry(&shown.join(&name), &e.path(), e.file_type().ok()?)))?
             })
             .collect())
     }
@@ -269,6 +287,7 @@ impl Folder {
         check_name(name)?;
         let (shown, real) = self.dir(parent)?;
         let (shown, real) = (shown.join(name), real.join(name));
+        self.check_free(&real)?;
         if folder {
             fs::create_dir(&real)
         } else if files::kind_of(&real).is_some() {
@@ -315,6 +334,7 @@ impl Folder {
         }
         let (to, target) = (shown.with_file_name(name), real.with_file_name(name));
         if to != shown {
+            self.check_free(&target)?;
             relocate(&real, &target)?;
             self.forget(&shown);
         }
@@ -333,6 +353,7 @@ impl Folder {
             return Ok((shown.clone(), self.entry_at(&shown, &real)?));
         }
         let (to, target) = (to.join(name), target.join(name));
+        self.check_free(&target)?;
         relocate(&real, &target)?;
         self.forget(&shown);
         Ok((shown, self.entry_at(&to, &target)?))
@@ -371,16 +392,17 @@ fn current(app: &AppHandle) -> Reply<Arc<Folder>> {
 
 pub fn open(app: &AppHandle, path: &Path, is_default: bool) -> Reply<Workspace> {
     let handle = app.clone();
-    let folder = Folder::open(path, WATCH_EACH, move |dirs| { let _ = handle.emit_to("main", "workspace-change", dirs); })?;
+    let folder = Folder::open(path, WATCH_EACH, app.state::<Known>().inner().clone(), move |dirs| { let _ = handle.emit_to("main", "workspace-change", dirs); })?;
     let info = Workspace { is_default, ..folder.info() };
     *app.state::<Workspaces>().0.lock().unwrap() = Some(Arc::new(folder));
     Ok(info)
 }
 
-/// Saves a document that has no file yet. None when the library can't take it, so the user can be asked for a place.
-pub fn keep(app: &AppHandle, name: &str, kind: &str, data: &[u8]) -> Option<PathBuf> {
+/// Saves a document that has no file yet, in `into` or else directly in the library. None when that is not possible, so
+/// the user can be asked for a place.
+pub fn keep(app: &AppHandle, into: Option<&Path>, name: &str, kind: &str, data: &[u8]) -> Option<PathBuf> {
     let folder = current(app).ok()?;
-    let entry = folder.add(&folder.shown, name, kind, data).map_err(|e| eprintln!("Could not save “{name}” in the library: {e}")).ok()?;
+    let entry = folder.add(into.unwrap_or(&folder.shown), name, kind, data).map_err(|e| eprintln!("Could not save “{name}” in the library: {e}")).ok()?;
     Some(entry.path.into())
 }
 
@@ -471,7 +493,7 @@ mod tests {
         fs::write(root.join("a.board"), "").unwrap();
         fs::write(tmp.path().join("secret.md"), "secret").unwrap();
         let (tx, rx) = channel();
-        let folder = Folder::open(&root, watch_each, move |dirs| { let _ = tx.send(dirs); }).unwrap();
+        let folder = Folder::open(&root, watch_each, Known::default(), move |dirs| { let _ = tx.send(dirs); }).unwrap();
         (tmp, folder, rx)
     }
     fn names(f: &Folder, dir: &str) -> Vec<(String, &'static str)> {
@@ -494,6 +516,32 @@ mod tests {
         let note = &f.list(&f.shown.join("docs")).unwrap().into_iter().find(|e| e.kind == "markdown").unwrap();
         assert_eq!(Path::new(&note.path), f.shown.join("docs/note.md"));
         assert!(f.list(&f.shown.join("a.board")).is_err());
+    }
+
+    #[test]
+    fn folders_of_other_workspaces_are_not_part_of_the_library() {
+        let (_tmp, f, _rx) = setup(false);
+        let team = spaces::make(&f.real, "Team", "a").unwrap();
+        *f.others.lock().unwrap() = vec![("a".into(), team)];
+        fs::write(f.shown.join("Team/x.md"), "x").unwrap();
+        // Only directly in the library: a folder of that name elsewhere is an ordinary one.
+        fs::create_dir(f.shown.join("docs/Team")).unwrap();
+        assert_eq!(names(&f, "").iter().map(|n| n.0.as_str()).collect::<Vec<_>>(), ["a.board", "docs"]);
+        assert!(names(&f, "docs").contains(&("Team".into(), "folder")));
+        // It is a place for files like any other, also for paths that are named in full.
+        assert_eq!(names(&f, "Team"), [("x.md".into(), "markdown")]);
+        assert!(f.move_to(&f.shown.join("a.board"), &f.shown.join("Team")).is_ok() && f.rename(&f.shown.join("Team/x.md"), "y.md").is_ok());
+        assert_eq!(f.add(&f.shown.join("Team"), "y", "markdown", b"").unwrap().name, "y 2.md");
+        // But not something to rename, move or put in the trash here, and what is in the way is named.
+        let team = f.shown.join("Team");
+        for refused in [f.rename(&team, "Crew").map(drop), f.move_to(&team, &f.shown.join("docs")).map(drop), f.trash(&team).map(drop)] {
+            assert!(refused.unwrap_err().contains("the folder of a workspace"));
+        }
+        fs::rename(f.shown.join("docs/Team"), f.shown.join("docs/team")).unwrap();
+        for refused in [f.create(&f.shown, "TEAM", true).map(drop), f.rename(&f.shown.join("docs"), "team").map(drop), f.move_to(&f.shown.join("docs/team"), &f.shown).map(drop)] {
+            assert!(refused.unwrap_err().contains("A workspace has a folder with the name"));
+        }
+        assert!(team.is_dir() && f.shown.join("docs/team").is_dir());
     }
 
     #[test]
@@ -688,7 +736,7 @@ mod tests {
         let root = tempfile::tempdir_in(base).unwrap();
         fs::create_dir(root.path().join("docs")).unwrap();
         fs::write(root.path().join("docs/trashed-note.md"), "keep me").unwrap();
-        let f = Folder::open(root.path(), false, |_| {}).unwrap();
+        let f = Folder::open(root.path(), false, Known::default(), |_| {}).unwrap();
         assert_eq!(f.trash(&root.path().join("docs/trashed-note.md")).unwrap(), root.path().join("docs/trashed-note.md"));
         assert!(!root.path().join("docs/trashed-note.md").exists() && root.path().join("docs").exists());
         assert!(f.trash(&root.path().join("docs/trashed-note.md")).is_err());

@@ -10,12 +10,13 @@ import { pageCommands } from './pages'
 import { schemaOf, type Command } from './schema'
 import { pin, scopeOf, stays, within, type Scope } from './scope'
 import { shapeCommands } from './shapes'
+import { spaceCommands } from './spaces'
 import { syncCommands } from './sync'
 
 export type { Command } from './schema'
 
 /** Everything a person can do in the app, for callers that cannot see the screen. */
-export const commands: Command[] = [...guideCommands, ...documentCommands, ...boardCommands, ...pageCommands, ...shapeCommands, ...fontCommands, ...fileCommands, ...syncCommands]
+export const commands: Command[] = [...guideCommands, ...documentCommands, ...boardCommands, ...pageCommands, ...shapeCommands, ...fontCommands, ...fileCommands, ...spaceCommands, ...syncCommands]
 
 const byName = new Map(commands.map((c) => [c.name, c]))
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))

@@ -1,4 +1,4 @@
-import { Cloud, CloudDownload, CloudUpload, ExternalLink, Eye, FolderMinus, FolderOpen, Laptop, Link, LogOut, PenLine, Plus, Trash2, TriangleAlert, Users } from 'lucide-react'
+import { Cloud, CloudDownload, CloudUpload, ExternalLink, Eye, FolderInput, FolderMinus, FolderOpen, Laptop, Link, LogOut, PenLine, Plus, RotateCcw, Trash2, TriangleAlert, Users } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { isMenuKey, MenuItems, PopupMenu, type MenuItem } from '../canvas/ContextMenu'
 import { SectionTitle } from '../canvas/Layers'
@@ -10,7 +10,7 @@ import { SectionEdge } from './SectionEdge'
 import './spaces.css'
 
 const mac = navigator.platform.startsWith('Mac')
-const mayRename = (s: Space) => s.kind === 'local' || s.role === 'owner'
+const mayRename = (s: Space) => s.kind === 'local' || (s.role === 'owner' && !s.out)
 
 /** What can be done with a workspace: in the menu of its row, and in the one beside the title of its files. */
 export function spaceMenu(s: Space, on: SpaceActions, rename: () => void): MenuItem[][] {
@@ -21,28 +21,32 @@ export function spaceMenu(s: Space, on: SpaceActions, rename: () => void): MenuI
     [...named, ...item('People…', Users, on.people), ...item('Copy link', Link, on.copyLink)],
     [...item('Leave…', LogOut, on.leave, s.last ? { disabled: true, note: 'Only owner' } : {}), ...(s.role === 'owner' ? item('Delete…', Trash2, on.delete, { danger: true }) : [])]
   ]
+  const gone = [named, s.kind === 'local' ? item('Take off the list…', Trash2, on.trash, { danger: true }) : [...(s.out ? [] : item('See what is wrong', TriangleAlert, on.explain)), ...item('Remove from this computer', FolderMinus, on.remove)]]
   const local = [
     [...named, ...finder],
     item('Make it a cloud workspace…', CloudUpload, on.makeCloud),
-    item('Move to trash', Trash2, on.trash, s.last ? { disabled: true, note: 'Last local one' } : { danger: true })
+    s.home ? [...item('Change folder…', FolderInput, on.changeFolder), ...item('Use default folder', RotateCcw, on.usualFolder)] : [],
+    item('Move to trash', Trash2, on.trash, s.home ? { disabled: true, note: 'Always here' } : { danger: true })
   ]
   const away = [[...item('Download to this computer', CloudDownload, on.open), ...named, ...item('Open in browser', ExternalLink, on.browse)]]
+  // Without its account nothing can be asked or changed there.
+  const out = [finder, item('Keep only on this computer…', Laptop, on.keepLocal)]
   const kept = [
     s.state === 'look' ? item(copiesIn(s.copies ?? 1), TriangleAlert, on.explain) : s.state === 'error' ? item('See what is wrong', TriangleAlert, on.explain) : [],
     [...named, ...finder, ...item('Open in browser', ExternalLink, on.browse)],
     [...item('Keep only on this computer…', Laptop, on.keepLocal), ...item('Remove from this computer', FolderMinus, on.remove)]
   ]
-  return (window.api.web ? web : s.kind === 'local' ? local : s.away ? away : kept).filter((g) => g.length)
+  return (window.api.web ? web : s.gone ? gone : s.kind === 'local' ? local : s.away ? away : s.out ? out : kept).filter((g) => g.length)
 }
 
 /** At most one mark for the kind and the sync, and the eye for who only reads. A local workspace has none, and on the web only the eye is left. */
 function Marks({ s, web }: { s: Space; web: boolean }) {
-  const state = s.moving ? 'busy' : s.state
+  const state = s.gone ? 'error' : s.moving ? 'busy' : s.out ? 'offline' : s.state
   return (
     <span className="space-marks" aria-hidden="true">
       {!web && state === 'look' && <small>{s.copies ?? 1}</small>}
       {s.role === 'viewer' && <Eye size={14} />}
-      {!web && s.kind === 'cloud' && <i>{s.away && !s.moving ? <CloudDownload size={14} /> : state ? <span className="status-mark" data-state={state} /> : <Cloud size={14} />}</i>}
+      {!web && (s.kind === 'cloud' || s.gone) && <i>{s.away && !s.moving ? <CloudDownload size={14} /> : state ? <span className="status-mark" data-state={state} /> : <Cloud size={14} />}</i>}
     </span>
   )
 }
@@ -84,7 +88,7 @@ export function Spaces() {
   }
   const newLocal = async () => { const byKey = !byPointer(), id = await attempt(on.newLocal!()); if (id) rename(id, byKey) }
   const add = () => {
-    if (!on.newLocal) return on.newCloud()
+    if (!on.newLocal) return on.newCloud?.()
     const b = plus.current!.getBoundingClientRect()
     setMenu({ id: null, x: b.left, y: b.bottom + 4, byKey: !byPointer() })
   }
@@ -99,8 +103,8 @@ export function Spaces() {
     else if (e.key === 'End') go(list.length - 1)
     else if (e.key === 'Enter' || e.key === ' ') on.open(s.id)
     else if (e.key === 'F2') { if (mayRename(s)) rename(s.id, true) }
-    // Both ask first, and the last local one stays.
-    else if (e.key === 'Delete' || e.key === 'Backspace') { if (!s.last && !s.away) (s.kind === 'local' ? on.trash : on.remove)?.(s.id) }
+    // Both ask first, and the library itself stays.
+    else if (e.key === 'Delete' || e.key === 'Backspace') { if (!s.home && !s.away && (!s.out || s.gone)) (s.kind === 'local' ? on.trash : on.remove)?.(s.id) }
     else return
     e.preventDefault()
     e.stopPropagation()
@@ -108,7 +112,7 @@ export function Spaces() {
   const chosen = menu?.id ? list.find((s) => s.id === menu.id) : undefined
   const groups: MenuItem[][] = !menu ? [] : chosen ? spaceMenu(chosen, on, () => rename(chosen.id, menu.byKey)) : [[
     { label: 'New local workspace', icon: Laptop, run: () => void newLocal() },
-    { label: 'New cloud workspace…', icon: Cloud, run: on.newCloud, note: on.signIn ? 'Sign in first' : undefined }
+    ...(on.newCloud ? [{ label: 'New cloud workspace…', icon: Cloud, run: on.newCloud, note: on.signIn ? 'Sign in first' : undefined }] : [])
   ]]
   return <>
     <section className="page-section spaces" aria-label="Workspaces">

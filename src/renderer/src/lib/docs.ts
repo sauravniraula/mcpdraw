@@ -238,6 +238,10 @@ export function setAutoSave(on: boolean) {
   else { soon.forEach((s) => clearTimeout(s.timer)); soon.clear() }
 }
 
+let home: string | undefined
+/** Where a document without a file is saved. An empty one is no place, so the person is asked. */
+export const keepIn = (folder: string | undefined) => { home = folder }
+
 async function write(id: string, as: boolean, store: Api['save'], auto: boolean): Promise<boolean> {
   const d = find(id)
   if (!d) return false
@@ -245,7 +249,7 @@ async function write(id: string, as: boolean, store: Api['save'], auto: boolean)
   const content = d.kind === 'canvas' ? d.board.serialize() : d.text.replaceAll('\n', d.eol)
   const taken = get().docs.flatMap((x) => (x.id !== id && x.path ? [x.path] : []))
   try {
-    const r = await store({ path: as ? null : d.path, name: d.name, kind: d.kind, content, version: d.version, taken, choose: as, quiet: auto, space: spaceOf(d) ?? undefined })
+    const r = await store({ path: as ? null : d.path, name: d.name, kind: d.kind, content, version: d.version, taken, folder: home, choose: as, quiet: auto, space: spaceOf(d) ?? undefined })
     if (!r) return false
     // A copy is another file, with a room of its own.
     leave(id)

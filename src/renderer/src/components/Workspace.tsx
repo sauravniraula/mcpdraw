@@ -194,9 +194,9 @@ export function Workspace({ onShare, onInvite }: { onShare?: (path: string) => v
       <header className="workspace-head">{title}</header>
       {error && !folded && (
         <div className="workspace-state" role="alert">
-          <strong>{web ? 'This workspace' : 'Your library'} can’t be shown</strong>
+          <strong>{space?.gone ? `“${space.name}” can’t be found` : `${web ? 'This workspace' : 'Your library'} can’t be shown`}</strong>
           <p>{error}</p>
-          <div className="actions"><button className="button" onClick={() => void openLibrary()}>Try again</button>{!web && <button className="button" onClick={() => void attempt(changeLibrary())}>Change folder…</button>}</div>
+          <div className="actions"><button className="button" onClick={() => void openLibrary()}>Try again</button>{!web && !space?.gone && <button className="button" onClick={() => void attempt(changeLibrary())}>Change folder…</button>}</div>
         </div>
       )}
     </aside>
@@ -244,7 +244,7 @@ export function Workspace({ onShare, onInvite }: { onShare?: (path: string) => v
         ...(web ? [] : [{ label: mac ? 'Reveal in Finder' : 'Show in file manager', run: () => attempt(window.api.revealEntry(e?.path ?? root.path)) }])
       ],
       e ? (changes ? [{ label: 'Move to trash', run: () => attempt(confirmAndTrash(e)), danger: true }] : [])
-        : [{ label: 'Refresh', run: () => refresh() }, ...(web ? [] : [{ label: 'Change folder…', run: () => attempt(changeLibrary()) }, ...(root.isDefault ? [] : [{ label: 'Use default folder', run: () => attempt(changeLibrary(true)) }])])]
+        : [{ label: 'Refresh', run: () => refresh() }, ...(web || (space && !space.home) ? [] : [{ label: 'Change folder…', run: () => attempt(changeLibrary()) }, ...(root.isDefault ? [] : [{ label: 'Use default folder', run: () => attempt(changeLibrary(true)) }])])]
     ]
     return groups.filter((g) => g.length).flatMap((g, i) => (i ? [null, ...g] : g))
   }
@@ -372,7 +372,7 @@ export function Workspace({ onShare, onInvite }: { onShare?: (path: string) => v
             )
           })}
         </div>
-        {!rows.length && (dirs[root.path]
+        {!rows.length && !space?.moving && (dirs[root.path]
           ? <div className="workspace-state"><strong>Nothing here yet</strong><p>{!web && space?.kind !== 'cloud' ? 'Everything you make is saved in this folder.' : changes ? `Everything you make is saved here, for everyone in ${space?.name ?? root.name}.` : 'Documents show up here once someone adds them.'}</p>{onInvite && <div className="actions"><button className="button" onClick={onInvite}><UserPlus size={14} />Invite people…</button></div>}</div>
           : <p className="workspace-loading">Loading…</p>)}
       </div>}

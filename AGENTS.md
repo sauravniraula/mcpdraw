@@ -16,7 +16,8 @@ Interface (`src/`):
 | `src/renderer/src/canvas/remote.ts`, `wire.ts` | Changes of others on a board, and undo that leaves them alone |
 | `src/renderer/src/App.tsx` | Window layout, tabs, menu commands, dialogs |
 | `src/renderer/src/lib/docs.ts` | Open tabs, dirty state, save, close, export entry points |
-| `src/renderer/src/lib/workspace.ts` | The opened folder: listings, selection, file operations |
+| `src/renderer/src/lib/workspace.ts` | The folder of the open workspace: listings, selection, file operations |
+| `src/renderer/src/lib/spaces.ts`, `spaces-host.ts` | The list of workspaces the sidebar shows, and who fills it in the desktop app. On the web `web/Workspaces.tsx` does |
 | `src/renderer/src/lib/export.ts` | PDF, PNG, SVG and HTML of every document kind |
 | `src/renderer/src/lib/dom-svg.ts` | Laid-out Markdown DOM to plain vector SVG |
 | `src/renderer/src/lib/selection.ts` | What is selected, in words an AI app can look up: Copy for AI and `get_status` |
@@ -51,13 +52,14 @@ Native core (`src-tauri/src/`):
 | --- | --- |
 | `lib.rs` | Window, menus, dialogs, Tauri commands, open/close lifecycle |
 | `files.rs`, `recent.rs` | Reading and saving documents, noticing changes by other programs, recent files |
-| `workspace.rs` | File operations confined to the opened folder |
+| `workspace.rs` | File operations confined to the library |
+| `spaces.rs` | Folders of workspaces, known by a hidden file in them, and the list of local ones |
 | `preview.rs` | `preview://` protocol that isolates untrusted HTML |
 | `html_render.rs` | Untrusted HTML to PNG and PDF in a hidden web view |
 | `export.rs`, `export/` | The app's own SVG to PNG and PDF, without a browser |
 | `mcp/` | MCP server: HTTP, OAuth, stored settings, forwarding calls to the page |
 | `background.rs` | "Always running": login item, menu bar icon, hiding instead of closing |
-| `sync/` | Sync with the cloud: sign-in and session, requests, comparing and moving files, when to run |
+| `sync/` | Sync with the cloud: sign-in and session, requests, comparing and moving files, when to run. `workspaces.rs` makes, renames, converts and removes workspaces of both kinds |
 | `debug.rs` | Lets tests script the app. Debug builds only |
 
 Cloud service (`cloud/`): one Worker for the page, the API, the rooms and previews. It is reached through the website (`website/functions/`), at the address of the site. `docs/cloud/PLAN.md` has the architecture, routes and rules, `cloud/README.md` how to run and deploy it.
@@ -85,6 +87,9 @@ Cloud service (`cloud/`): one Worker for the page, the API, the rooms and previe
 - On the web, only the room of a document writes it, and everything stored is reached through the Worker. Workspace, file and role are looked up together on every request; whoever is not a member gets `not-found`.
 - The session of the cloud is only in the keychain: never in the page, a log or the state of the sync. Signing in and out stays with the person; no tool does it.
 - Sync never deletes for good and never overwrites what it has not seen: deletions go to the trash, a file changed on both sides stays twice, and a missing folder is an error.
+- “My workspace” is the library itself. The folders of all other workspaces are in the library and hidden there. A folder belongs to the workspace whose mark is in it, never to one of the same name, and one that is missing is never made again.
+- A folder is synced only while `sync.json` has its mark. One that became local is never synced or written into again: downloading makes a new folder. Before a workspace is removed from this computer, sync ends, so nothing is deleted in the cloud.
+- Only the person makes a workspace one of the cloud, keeps one only here, or removes one. No tool does it, except that `change_workspaces` downloads one or stops its sync, as it could before there were local ones.
 - The interface is black, white and neutral grey, without tints. Magenta is only for snapping, and small colours only tell people apart in live editing.
 
 ## Checks
