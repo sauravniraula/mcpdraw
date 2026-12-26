@@ -121,8 +121,8 @@ const Row = memo(function Row({ id, label, glyph, depth, position, siblings, ope
 const rowOf = (t: EventTarget) => (t as Element).closest<HTMLElement>('[data-layer]')?.dataset.layer
 
 /** The title of a section of the sidebar, which folds it. The arrow always shows, so it is clear that it does. */
-export function SectionTitle({ name, folded, onFold }: { name: string; folded: boolean; onFold: (folded: boolean) => void }) {
-  return <h2><button aria-expanded={!folded} title={`${folded ? 'Show' : 'Hide'} ${name.toLowerCase()}`} onClick={() => onFold(!folded)}>{folded ? <ChevronRight size={13} /> : <ChevronDown size={13} />}{name}</button></h2>
+export function SectionTitle({ name, what = name.toLowerCase(), folded, onFold }: { name: string; /** What it folds, where the title is a name. */ what?: string; folded: boolean; onFold: (folded: boolean) => void }) {
+  return <h2><button aria-expanded={!folded} title={`${folded ? 'Show' : 'Hide'} ${what}`} onClick={() => onFold(!folded)}>{folded ? <ChevronRight size={13} /> : <ChevronDown size={13} />}<span>{name}</span></button></h2>
 }
 
 /** While rows are dragged, holding them near the top or bottom edge scrolls the list, and Escape gives up. `y` is where the pointer is. */

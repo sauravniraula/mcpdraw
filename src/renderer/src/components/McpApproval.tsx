@@ -7,9 +7,11 @@ import { LineArt } from './Art'
 const GUARD = 1000
 
 /** Where the answer goes: the full host with its port, never shortened, and whether that is this computer. */
-function target(url: string) {
+export function target(url: string) {
   try {
-    const { host, hostname } = new URL(url)
+    const { host, hostname, protocol } = new URL(url)
+    // An address like `cursor://…` can only be opened by a program on this computer.
+    if (!/^https?:$/.test(protocol)) return { host: `${protocol}//${host}`, local: true }
     return { host, local: hostname === 'localhost' || hostname === '[::1]' || /^127(\.\d+){3}$/.test(hostname) }
   } catch { return { host: url, local: false } }
 }

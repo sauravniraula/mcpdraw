@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { CloudConfig, Me } from '../../../shared/cloud'
 import { Dialog, when } from '../components/Dialog'
-import { Apps } from './Apps'
+import { AppsPart, ConnectSteps, useApps } from './AiApps'
 import { leave } from './CloudMenu'
 import { Face } from './Face'
 import { Field, Form, GoogleButton, useAction, useLoad } from './forms'
@@ -17,8 +17,8 @@ export function deviceName(agent: string | null | undefined): string {
 
 const old = (e: unknown) => e instanceof AuthFailure && (e.code === 'SESSION_NOT_FRESH' || e.code === 'SESSION_EXPIRED')
 
-/** The person's own account: name, ways to sign in, devices, AI apps, and the end of it. */
-export function Account({ me, offer, error, onClose }: { me: Me; offer: CloudConfig; error: string | null; onClose: () => void }) {
+/** The person's own account: name, ways to sign in, devices, and the end of it. */
+export function Account({ me, offer, error, connect = false, onClose }: { me: Me; offer: CloudConfig; error: string | null; /** Starts with the AI apps. */ connect?: boolean; onClose: () => void }) {
   const [user, setUser] = useState(me.user), [said, setSaid] = useState<Record<string, string>>({}), [deleting, setDeleting] = useState(false)
   const say = (where: string, text: string) => setSaid({ [where]: text })
   const ways = useLoad(() => ask(auth.listAccounts()))
@@ -39,6 +39,11 @@ export function Account({ me, offer, error, onClose }: { me: Me; offer: CloudCon
       </Form>
     : <button type="button" className="button" onClick={() => void leave(async () => { await ask(auth.signOut()); await go(withNext('/sign-in', back)) })}>Sign in again</button>
 
+  const [steps, setSteps] = useState(connect && !useApps.getState().list?.length), apps = useApps((s) => s.list?.length)
+  // An app that just got in is the end of the steps.
+  useEffect(() => setSteps((on) => on && !apps), [apps])
+  useEffect(() => { if (connect) document.getElementById('ai-apps')?.scrollIntoView() }, [])
+  if (steps) return <Dialog key="steps" title="Connect an AI app" back={() => setSteps(false)} onClose={onClose}><div className="part"><ConnectSteps /></div></Dialog>
   return (
     <Dialog title="Account" state={<small><bdi>{user.email}</bdi></small>} onClose={onClose}>
       {error && <div className="notice"><div role="alert"><strong>{returned(error).title}</strong><p>{returned(error).text}</p></div></div>}
@@ -93,7 +98,7 @@ export function Account({ me, offer, error, onClose }: { me: Me; offer: CloudCon
         ))}</ul>}
       </section>
 
-      <Apps me={me} />
+      <AppsPart onConnect={() => setSteps(true)} />
 
       <section className="part" aria-labelledby="delete-title">
         <h3 id="delete-title">Delete account</h3>

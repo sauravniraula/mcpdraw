@@ -68,10 +68,11 @@ export async function startWeb(): Promise<Cloud | null> {
   const account = url.searchParams.has('account') ? { error: url.searchParams.get('error') } : null
   if (!asked || account) history.replaceState(null, '', asked ? path : `/w/${workspace.id}`)
 
-  const [{ createWebApi }, { CloudMenu }, { ShareButton, openShare }] = await Promise.all([import('./api'), import('./CloudMenu'), import('./Share')])
+  const [{ createWebApi }, { CloudMenu }, { ShareButton, openShare }, { AppsButton }] = await Promise.all([import('./api'), import('./CloudMenu'), import('./Share'), import('./AiApps')])
   window.api = createWebApi({ user: me.user, workspace })
   return {
     menu: <CloudMenu me={me} workspace={workspace} offer={offer} account={account} />,
+    apps: <AppsButton workspace={workspace} onAccount={() => window.dispatchEvent(new Event('openpleat:apps'))} />,
     share: (path) => <ShareButton path={path} />,
     openShare,
     invite: canManage(workspace.role) ? () => window.dispatchEvent(new Event('openpleat:people')) : undefined

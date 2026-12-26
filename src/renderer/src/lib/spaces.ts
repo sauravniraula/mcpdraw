@@ -1,0 +1,70 @@
+import { create } from 'zustand'
+import type { Role } from '../../../shared/cloud'
+
+/**
+ * The workspaces of the sidebar and which of them is open. Whoever knows them calls `connectSpaces` and keeps `list` and `open`
+ * current: the sync in the desktop app, the account on the web. Until then the sidebar only has the files.
+ */
+
+export interface Space {
+  id: string
+  name: string
+  /** `local` is a folder on this computer and nothing else. The web only has `cloud`. */
+  kind: 'local' | 'cloud'
+  /** One's role in a cloud workspace. */
+  role?: Role
+  /** Desktop: in the cloud, and not kept on this computer yet. */
+  away?: boolean
+  /** Desktop: what there is to say about its sync. Nothing while it is up to date. */
+  state?: 'busy' | 'offline' | 'look' | 'error'
+  /** Files that were changed in two places. */
+  copies?: number
+  /** The first download, or the upload when it becomes a cloud workspace. */
+  moving?: { what: 'down' | 'up'; done: number; of: number }
+  /** The last local workspace, or a cloud one that nobody else owns. Neither can be left without. */
+  last?: boolean
+}
+
+/** What the host can do. What it leaves out is not offered. */
+export interface SpaceActions {
+  /** Shows its files. Downloads it first when it is `away`. */
+  open(id: string): void
+  rename(id: string, name: string): Promise<unknown>
+  /** Makes one with a name that is free, opens it and returns its id. The name is typed right after. */
+  newLocal?(): Promise<string>
+  /** Asks for the name, or for signing in first. */
+  newCloud(): void
+  /** Desktop, signed out: the way to the cloud workspaces. */
+  signIn?(): void
+  makeCloud?(id: string): void
+  keepLocal?(id: string): void
+  remove?(id: string): void
+  trash?(id: string): void
+  reveal?(id: string): void
+  browse?(id: string): void
+  /** Opens the sync dialog, which has the reason and the way out. */
+  explain?(id: string): void
+  people?(id: string): void
+  copyLink?(id: string): void
+  leave?(id: string): void
+  delete?(id: string): void
+}
+
+interface State {
+  list: Space[]
+  open: string | null
+  on: SpaceActions | null
+  /** The workspace a document is in, or null for a file from somewhere else. */
+  of: (path: string) => string | null
+}
+export const useSpaces = create<State>(() => ({ list: [], open: null, on: null, of: () => null }))
+export const connectSpaces = (on: SpaceActions, of: State['of'] = () => null) => useSpaces.setState({ on, of })
+
+export const copiesIn = (n: number) => `${n} ${n === 1 ? 'file' : 'files'} changed in two places`
+
+/** What the mark of a row means. Empty when it has none. */
+export function wordsFor(s: Space, web: boolean): string {
+  const states = { busy: 'Syncing', offline: 'Offline. Changes are sent later', look: copiesIn(s.copies ?? 1), error: 'Sync needs attention' }
+  const kind = web || s.kind === 'local' ? '' : s.moving ? (s.moving.what === 'up' ? 'Uploading' : 'Downloading') : s.away ? 'In the cloud, not on this computer' : s.state ? states[s.state] : 'In the cloud, up to date'
+  return [kind, s.role === 'viewer' ? 'View only' : ''].filter(Boolean).join('. ')
+}

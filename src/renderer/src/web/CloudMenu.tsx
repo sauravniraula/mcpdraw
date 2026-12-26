@@ -1,4 +1,4 @@
-import { LogOut, Plus, User, Users } from 'lucide-react'
+import { LogOut, User } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import { APP_NAME } from '../../../shared/api'
@@ -9,9 +9,11 @@ import { saveDoc, toast, useDocs } from '../lib/docs'
 import { unsent } from '../lib/live'
 import { Account } from './Account'
 import { showInAddress } from './api'
+import { Face } from './Face'
 import { Field, Form, GoogleButton } from './forms'
 import { People } from './People'
-import { ask, auth, createWorkspace, go, ROLES, signInWith, whoAmI, withNext } from './session'
+import { ask, auth, go, signInWith, whoAmI, withNext } from './session'
+import { connectAccount, DeleteWorkspace, LeaveWorkspace, NewWorkspace, type Asked } from './Workspaces'
 
 /** Where to go once the person agreed to lose what could not be saved. */
 const useLeaving = create<{ then: (() => Promise<unknown>) | null }>(() => ({ then: null }))
@@ -58,30 +60,19 @@ function SignedOut({ me, offer, onBack }: { me: Me; offer: CloudConfig; onBack: 
   )
 }
 
-function NewWorkspace({ onClose }: { onClose: () => void }) {
-  return (
-    <Dialog title="New workspace" className="short" onClose={onClose}>
-      <div className="part">
-        <p>For a team, a project or yourself. Only the people you invite can see what is in it.</p>
-        <Form button="Create workspace" busy="Creating…" back={{ label: 'Cancel', run: onClose }} submit={async ({ name }) => { const id = await createWorkspace(name); onClose(); await leave(() => go(`/w/${id}`)) }}>
-          <Field label="Name" name="name" maxLength={80} autoComplete="off" first />
-        </Form>
-      </div>
-    </Dialog>
-  )
-}
-
-/** The workspace this page is in, the others, and everything about people and the account. At the left of the top bar. */
+/** The person who is signed in, first in the top bar, with the account. The workspaces are in the sidebar below it. */
 export function CloudMenu({ me, workspace, offer, account }: { me: Me; workspace: CloudWorkspace; offer: CloudConfig; account: { error: string | null } | null }) {
-  const [dialog, setDialog] = useState<'people' | 'account' | 'new' | null>(account ? 'account' : null)
+  const [dialog, setDialog] = useState<Asked | { what: 'account' | 'apps' } | null>(account ? { what: 'account' } : null)
   const [signedOut, setSignedOut] = useState(false)
   const then = useLeaving((s) => s.then)
+  useEffect(() => connectAccount(me, workspace.id, setDialog), [])
   useEffect(() => {
     const ended = () => setSignedOut(true)
-    const people = () => setDialog('people')
+    const people = () => setDialog({ what: 'people', id: workspace.id }), apps = () => setDialog({ what: 'apps' })
     window.addEventListener('openpleat:signed-out', ended)
     window.addEventListener('openpleat:people', people)
-    return () => { window.removeEventListener('openpleat:signed-out', ended); window.removeEventListener('openpleat:people', people) }
+    window.addEventListener('openpleat:apps', apps)
+    return () => { window.removeEventListener('openpleat:signed-out', ended); window.removeEventListener('openpleat:people', people); window.removeEventListener('openpleat:apps', apps) }
   }, [])
   // The address names the document in front, so it can be bookmarked and sent to someone.
   const path = useDocs((s) => s.docs.find((d) => d.id === s.active)?.path ?? null)
@@ -100,22 +91,20 @@ export function CloudMenu({ me, workspace, offer, account }: { me: Me; workspace
   }, [])
 
   const signOut = () => leave(async () => { await ask(auth.signOut()); await go('/sign-in') }).catch((e: Error) => toast(e.message, true))
-  const items = (): (Item | null)[] => [
-    ...me.workspaces.map((w): Item => [w.name, () => { if (w.id !== workspace.id) void leave(() => go(`/w/${w.id}`)) }, undefined, undefined, w.id === workspace.id, ROLES[w.role].name]),
-    ['New workspace…', () => setDialog('new'), undefined, <Plus size={15} />],
-    null,
-    [`People in ${workspace.name}…`, () => setDialog('people'), undefined, <Users size={15} />],
-    null,
-    ['Account…', () => setDialog('account'), undefined, <User size={15} />, undefined, me.user.email],
+  const items = (): Item[] => [
+    ['Account…', () => setDialog({ what: 'account' }), undefined, <User size={15} />, undefined, me.user.email],
     ['Sign out', () => void signOut(), undefined, <LogOut size={15} />]
   ]
   const close = () => setDialog(null)
+  const about = dialog && 'id' in dialog ? me.workspaces.find((w) => w.id === dialog.id) : undefined
   return (
     <>
-      <Menu label={`Workspace: ${workspace.name}`} text={workspace.name} items={items} />
-      {dialog === 'people' && <People me={me} workspace={workspace} offer={offer} onClose={close} />}
-      {dialog === 'account' && <Account me={me} offer={offer} error={account?.error ?? null} onClose={close} />}
-      {dialog === 'new' && <NewWorkspace onClose={close} />}
+      <Menu label={`Account: ${me.user.name}`} face={<Face name={me.user.name} image={me.user.image} />} items={items} />
+      {dialog?.what === 'people' && about && <People me={me} workspace={about} offer={offer} onClose={close} />}
+      {(dialog?.what === 'account' || dialog?.what === 'apps') && <Account me={me} offer={offer} connect={dialog.what === 'apps'} error={account?.error ?? null} onClose={close} />}
+      {dialog?.what === 'new' && <NewWorkspace onClose={close} />}
+      {dialog?.what === 'leave' && about && <LeaveWorkspace {...about} onClose={close} />}
+      {dialog?.what === 'delete' && about && <DeleteWorkspace {...about} onClose={close} />}
       {then && (
         <Dialog title="Some edits are not saved" className="short" onClose={() => useLeaving.setState({ then: null })} foot={<>
           <button type="button" className="danger" onClick={() => {

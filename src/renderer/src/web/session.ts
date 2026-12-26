@@ -21,6 +21,8 @@ export const ROLES: Record<Role, { name: string; can: string }> = {
   member: { name: 'Member', can: 'Edits everything in the workspace.' },
   viewer: { name: 'Viewer', can: 'Reads everything, but can’t change it.' }
 }
+/** The workspace that was open last in this browser. */
+export const LAST = 'last-workspace'
 export const MIN_PASSWORD = 10
 
 export type FieldName = 'name' | 'email' | 'password'
@@ -108,8 +110,6 @@ export function onApps(changed: () => void): () => void {
   return () => channel.close()
 }
 
-/** The workspace that was open last, which is where the app starts. */
-export const LAST = 'last-workspace'
 /** Where the app starts. On openpleat.pages.dev, `/` is the website. */
 export const START = '/app'
 

@@ -153,7 +153,7 @@ export function Reset({ offer, next, error, query }: PageProps) {
 
 const signOutTo = async (next: string) => { await ask(auth.signOut()); await go(withNext('/sign-in', next)) }
 /** Who is signed in, below what this account is about to do, with the way to another one. */
-function SignedInAs({ me, next }: { me: Me; next: string }) {
+export function SignedInAs({ me, next }: { me: Me; next: string }) {
   const { busy, problem, run } = useAction()
   return (
     <div className="gate-foot who">

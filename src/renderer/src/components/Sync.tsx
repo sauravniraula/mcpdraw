@@ -2,6 +2,7 @@ import { CloudOff, Copy, ExternalLink, FolderSync, RefreshCw, RotateCcw } from '
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { APP_NAME } from '../../../shared/api'
 import type { SyncStatus } from '../../../shared/cloud'
+import { useSpaces } from '../lib/spaces'
 import { openEntry, reason } from '../lib/workspace'
 import { Dialog, when } from './Dialog'
 import { copiesIn, SYNC_WORDS, syncMark } from './SyncButton'
@@ -35,6 +36,8 @@ export function Sync({ status, onStatus, onClose }: { status: SyncStatus | null;
 
   const state = status?.state ?? 'signed-out', inside = !!status?.user && state !== 'signed-out' && state !== 'signing-in'
   const copies = status?.conflicts.length ?? 0
+  // The sidebar has the workspaces, and what can be done with each. Here is only what concerns all of them.
+  const listed = useSpaces((s) => !!s.on), kept = status?.workspaces.filter((w) => w.synced).length ?? 0
   const head = status && <small className={state === 'error' ? 'bad' : undefined} role="status"><span className="status-mark" data-state={syncMark(state, copies)} aria-hidden="true" />{copies && state === 'idle' ? copiesIn(copies) : SYNC_WORDS[state]}</small>
   const open = async (path: string) => {
     try { await openEntry(path); onClose() } catch (e) { setFailure(reason(e)) }
@@ -80,9 +83,9 @@ export function Sync({ status, onStatus, onClose }: { status: SyncStatus | null;
           ))}</ul>
         </section>}
         <section className="part" aria-labelledby="sync-workspaces">
-          <div className="part-head"><h3 id="sync-workspaces">Keep on this computer</h3><button type="button" className="button" aria-disabled={state === 'syncing'} onClick={() => { if (state !== 'syncing') run(() => api.now()) }}><RefreshCw size={14} />Sync now</button></div>
-          <p>{status!.lastSynced === null ? 'Not synced yet.' : `Last synced ${when(status!.lastSynced)}.`}</p>
-          {status!.workspaces.map((w) => (
+          <div className="part-head"><h3 id="sync-workspaces">{listed ? 'On this computer' : 'Keep on this computer'}</h3><button type="button" className="button" aria-disabled={state === 'syncing'} onClick={() => { if (state !== 'syncing') run(() => api.now()) }}><RefreshCw size={14} />Sync now</button></div>
+          {listed ? <p>{kept === 1 ? '1 workspace' : `${kept} workspaces`}{status!.lastSynced === null ? ', not synced yet' : `, last synced ${when(status!.lastSynced)}`}. To add or remove one, use the list in the sidebar.</p> : <p>{status!.lastSynced === null ? 'Not synced yet.' : `Last synced ${when(status!.lastSynced)}.`}</p>}
+          {!listed && status!.workspaces.map((w) => (
             <div className="setting" key={w.id}>
               <label htmlFor={`sync-${w.id}`}><bdi>{w.name}</bdi></label>
               <p id={`sync-${w.id}-hint`} title={w.folder ?? undefined}>{w.synced ? <span className="selectable">{w.folder ? homely(w.folder) : 'Making the folder…'}</span> : w.folder ? 'Not synced any more. The folder is still there.' : 'Only in the cloud'}{w.synced && w.role === 'viewer' && <span className="looking-only">View only. What you change here is not sent.</span>}</p>

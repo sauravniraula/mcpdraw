@@ -123,7 +123,6 @@ button.danger.start { margin-left: -12px; }
 .popup.roles :focus small { color: inherit; }
 .app-list.people > li > span:not(.face) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sure .danger { margin-right: -10px; }
-.dialog.short { width: min(420px, 100%); }
 
 /* The workspace at the left of the top bar */
 .app[data-platform='web'] .tabs > .menu:first-child > .menu-text { max-width: 200px; }
@@ -144,3 +143,8 @@ button.danger.start { margin-left: -12px; }
   .role-button, .form.invite > button, .field > .role-picker .role-button, .app-list.people .quiet { min-height: 44px; }
   .app[data-platform='web'] .tabs > .menu:first-child > .menu-text { max-width: 96px; }
 }
+
+/* The person who is signed in, first in the top bar */
+.tabs .menu > button > .face { width: 24px; height: 24px; background: var(--hover); }
+.dialog.short .form-foot > .danger { background: var(--danger); color: var(--raised); }
+.dialog.short .form-foot > .danger:hover { background: color-mix(in srgb, var(--danger) 86%, var(--ink)); }
