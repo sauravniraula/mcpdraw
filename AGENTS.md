@@ -114,6 +114,6 @@ npx tauri build --debug --no-bundle
 node --test --test-concurrency=1 tests/native/*.test.mjs
 ```
 
-With `npm run dev:cloud` running, `OPENPLEAT_CLOUD_URL=http://localhost:8787 node --test tests/native/sync.test.mjs` tests the sync of the real app.
+With `npm run dev:cloud` running, `OPENPLEAT_CLOUD_URL=http://localhost:8787 node --test --test-concurrency=1 tests/native/{sync,mcp}.test.mjs` tests the sync of the real app, and AI apps with workspaces of the cloud.
 
 On a busy machine WebKit sometimes delivers a click in the wrong place, so an e2e test can fail once. Repeat it with `--repeat-each=10` before deciding; do not add retries.
