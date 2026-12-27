@@ -160,6 +160,13 @@ export async function folderMoved(from: string, to: string) {
   await refresh()
 }
 
+let renamed: Promise<unknown> = Promise.resolve()
+/** While the folder of a workspace gets another name, the sidebar has its old path. What is made meanwhile waits for the new one. */
+export function renaming<T>(work: Promise<T>): Promise<T> {
+  renamed = Promise.allSettled([renamed, work])
+  return work
+}
+
 /** Opens the library and keeps the sidebar current. Returns a function that stops it. */
 export function startWorkspace() {
   void openLibrary()
@@ -227,6 +234,7 @@ function here(): string {
 
 /** Makes a document in the library and opens it. While there is no library, it stays in a tab until it is saved. */
 export async function createDoc(kind: DocKind) {
+  await renamed
   const { root, error } = get()
   if (!root || error) return newDoc(kind)
   const { path } = await window.api.createDocument(here(), UNTITLED[kind], kind, STARTER[kind])
@@ -235,6 +243,10 @@ export async function createDoc(kind: DocKind) {
 }
 
 export async function createEntry(parent: string, name: string, folder: boolean): Promise<Entry> {
+  const before = get().root?.path
+  await renamed
+  const after = get().root?.path
+  if (before && after) parent = rebase(parent, before, after) ?? parent
   const entry = await window.api.createEntry(parent, name, folder)
   await reveal(entry.path)
   if (!folder) await openEntry(entry.path)
