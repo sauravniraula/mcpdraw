@@ -58,6 +58,26 @@ describe('the workspaces of the desktop app', () => {
     expect(h.error()).toContain('choose it where it is now')
   })
 
+  it('make new files in the folder with its new name, however soon after the name was typed', async () => {
+    store.set('workspace', 'g')
+    const h = await start(), work = await import('../../src/renderer/src/lib/workspace'), made: string[] = []
+    let finish = () => {}
+    const entry = (parent: string, name: string) => { made.push(`${parent}/${name}`); return { path: `${parent}/${name}`, name, kind: 'folder' } }
+    Object.assign(window.api, { createEntry: async (parent: string, name: string) => entry(parent, name), createDocument: async (parent: string, name: string) => { entry(parent, name); throw new Error('enough') } })
+    Object.assign(window.api.spaces!, { rename: () => new Promise<void>((ok) => { finish = () => { list = [MINE, { ...GARDEN, name: 'Beds', folder: '/lib/Beds' }]; ok() } }) })
+    const named = h.rename('g', 'Beds'), doc = work.createDoc('markdown').catch(() => {}), folder = work.createEntry('/lib/Garden/docs', 'New', true)
+    await new Promise((ok) => setTimeout(ok, 20))
+    finish()
+    await Promise.all([named, doc, folder])
+    expect(made.map((p) => p.slice(0, 10)).sort()).toEqual(['/lib/Beds/', '/lib/Beds/'])
+    expect(made).toContain('/lib/Beds/docs/New')
+    // One that failed holds up nothing.
+    Object.assign(window.api.spaces!, { rename: () => Promise.reject(new Error('no')) })
+    await expect(h.rename('g', 'Plots')).rejects.toThrow('no')
+    await work.createEntry('/lib/Beds', 'Later', true)
+    expect(made.at(-1)).toBe('/lib/Beds/Later')
+  })
+
   it('leave the tabs of files that stay alone when a folder changes, whoever tells first', async () => {
     const plans = { ...GARDEN, folder: '/else/Plans', place: '/else/Plans', outside: true }
     let answer: (v: { moved: boolean } | null) => void = () => {}

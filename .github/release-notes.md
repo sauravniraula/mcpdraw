@@ -1,5 +1,11 @@
 Openpleat is an editor for Markdown, HTML and edgeless boards, with a built-in MCP server.
 
+**New in 0.4.4**
+
+- **AI apps and workspaces.** AI apps can now also delete local workspaces, which go to the trash, make and rename workspaces in the cloud, and take one off this computer while it stays in the cloud.
+- **On the web,** one AI app can work in several workspaces at once. You tick which ones when you allow it, and can change that in your account.
+- **Fixed:** making a file right after naming a new workspace could fail with “no longer exists”.
+
 **New in 0.4.3**
 
 - **Workspaces.** The sidebar lists them, and choosing one shows its files. *My workspace* has everything you already had, where it was. Make more with +, and give each a folder of its own, also outside the library.

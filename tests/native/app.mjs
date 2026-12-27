@@ -1,5 +1,6 @@
 // Starts the real app (a debug build with the page embedded) and scripts it. macOS only for now.
 // Build first: npx tauri build --debug --no-bundle
+import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdtempSync, realpathSync } from 'node:fs'
 import { connect } from 'node:net'
@@ -9,6 +10,8 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 
 export const BINARY = fileURLToPath(new URL('../../src-tauri/target/debug/openpleat', import.meta.url))
+/** A running server, see cloud/README.md. Tests that need one are skipped without it. */
+export const SERVER = process.env.OPENPLEAT_CLOUD_URL?.replace(/\/$/, '')
 export const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms))
 export const scratch = () => realpathSync(mkdtempSync(join(tmpdir(), 'canvas-native-')))
 
@@ -87,5 +90,29 @@ export class App {
   async stop() {
     if (!this.exited) this.child.kill('SIGKILL')
     await this.exit
+  }
+}
+
+/** Somebody in the browser, with a new account. */
+export async function person(name) {
+  const headers = { origin: SERVER, 'content-type': 'application/json' }
+  const signUp = await fetch(`${SERVER}/api/auth/sign-up/email`, { method: 'POST', headers, body: JSON.stringify({ name, email: `${name.toLowerCase()}-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`, password: 'a long test password' }) })
+  assert.equal(signUp.status, 200, await signUp.clone().text())
+  headers.cookie = signUp.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ')
+  const ask = async (method, path, body, more = {}) => {
+    const r = await fetch(SERVER + path, { method, headers: { ...headers, ...more }, body })
+    if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${await r.text()}`)
+    return r
+  }
+  const [team] = (await (await ask('GET', '/api/v1/me')).json()).workspaces, at = `/api/v1/w/${team.id}`
+  const files = async () => (await (await ask('GET', `${at}/changes?since=0`)).json()).files
+  const find = async (name) => (await files()).find((f) => f.name === name)
+  return {
+    team, files, find, ask,
+    allow: async (code) => { await ask('GET', `/api/auth/device?user_code=${code}`); await ask('POST', '/api/auth/device/approve', JSON.stringify({ userCode: code })) },
+    add: async (name, text) => (await ask('POST', `${at}/files?name=${encodeURIComponent(name)}`, text)).json(),
+    write: async (name, text) => { const f = await find(name); await ask('PUT', `${at}/files/${f.id}/content`, text, { 'if-match': `"${f.version}"` }) },
+    remove: async (name) => ask('DELETE', `${at}/files/${(await find(name)).id}`),
+    read: async (name) => { const f = await find(name); return f && (await ask('GET', `${at}/files/${f.id}/content`)).text() }
   }
 }

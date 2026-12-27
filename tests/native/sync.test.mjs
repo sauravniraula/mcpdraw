@@ -5,34 +5,9 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { App, scratch, sleep, until } from './app.mjs'
+import { App, person, scratch, SERVER, sleep, until } from './app.mjs'
 
 const NAME = JSON.parse(readFileSync(new URL('../../src-tauri/tauri.conf.json', import.meta.url), 'utf8')).productName
-const SERVER = process.env.OPENPLEAT_CLOUD_URL?.replace(/\/$/, '')
-
-/** Somebody in the browser, with a new account. */
-async function person(name) {
-  const headers = { origin: SERVER, 'content-type': 'application/json' }
-  const signUp = await fetch(`${SERVER}/api/auth/sign-up/email`, { method: 'POST', headers, body: JSON.stringify({ name, email: `${name.toLowerCase()}-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`, password: 'a long test password' }) })
-  assert.equal(signUp.status, 200, await signUp.clone().text())
-  headers.cookie = signUp.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ')
-  const ask = async (method, path, body, more = {}) => {
-    const r = await fetch(SERVER + path, { method, headers: { ...headers, ...more }, body })
-    if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${await r.text()}`)
-    return r
-  }
-  const [team] = (await (await ask('GET', '/api/v1/me')).json()).workspaces, at = `/api/v1/w/${team.id}`
-  const files = async () => (await (await ask('GET', `${at}/changes?since=0`)).json()).files
-  const find = async (name) => (await files()).find((f) => f.name === name)
-  return {
-    team, files, find, ask,
-    allow: async (code) => { await ask('GET', `/api/auth/device?user_code=${code}`); await ask('POST', '/api/auth/device/approve', JSON.stringify({ userCode: code })) },
-    add: async (name, text) => (await ask('POST', `${at}/files?name=${encodeURIComponent(name)}`, text)).json(),
-    write: async (name, text) => { const f = await find(name); await ask('PUT', `${at}/files/${f.id}/content`, text, { 'if-match': `"${f.version}"` }) },
-    remove: async (name) => ask('DELETE', `${at}/files/${(await find(name)).id}`),
-    read: async (name) => { const f = await find(name); return f && (await ask('GET', `${at}/files/${f.id}/content`)).text() }
-  }
-}
 
 const everything = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name))
 

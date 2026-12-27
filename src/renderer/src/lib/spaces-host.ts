@@ -3,7 +3,7 @@ import type { SpaceInfo, SpaceSize } from '../../../shared/api'
 import { detach, relocate, toast, useDocs } from './docs'
 import { connectSpaces, useSpaces, type Space } from './spaces'
 import { useSync } from './sync'
-import { attempt, changeLibrary, chooseWith, folderMoved, loseFolder, reason, rebase, showFolder, showMissing, toggleSidebar, useWorkspace } from './workspace'
+import { attempt, changeLibrary, chooseWith, folderMoved, loseFolder, reason, rebase, renaming, showFolder, showMissing, toggleSidebar, useWorkspace } from './workspace'
 
 /**
  * Fills the list of workspaces in the desktop app. Rust says which ones there are and where their folders are. Here is which one
@@ -144,7 +144,12 @@ export async function createLocal(name?: string): Promise<SpaceInfo> {
   return find(id)!
 }
 
-export async function rename(id: string, name: string) {
+export function rename(id: string, name: string) {
+  const done = giveName(id, name)
+  // Only the folder of a local one gets the name too.
+  return find(id)?.kind === 'local' ? renaming(done) : done
+}
+async function giveName(id: string, name: string) {
   // The new name shows at once. The cloud takes a moment to agree.
   all = all.map((s) => (s.id === id ? { ...s, name } : s))
   draw()
