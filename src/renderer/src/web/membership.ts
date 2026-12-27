@@ -70,10 +70,10 @@ function soon(): void {
 }
 
 /** The workspaces that this page has something open of, the chosen one first. */
-export const inUse = (): string[] => [...new Set([get().open, ...useDocs.getState().docs.map(spaceOf)])].filter((id): id is string => !!id)
+const inUse = (): string[] => [...new Set([get().open, ...useDocs.getState().docs.map(spaceOf)])].filter((id): id is string => !!id)
 
-/** Keeps everything in line with the account, the tabs and the buttons of the browser. `changed` hears when other workspaces are in use. Returns what ends it. */
-export function startAccount(user: Me['user'], changed: () => void): () => void {
+/** Keeps everything in line with the account, the tabs and the buttons of the browser. Returns what ends it. */
+export function startAccount(user: Me['user']): () => void {
   me = user
   let used = ''
   const look = () => {
@@ -81,7 +81,6 @@ export function startAccount(user: Me['user'], changed: () => void): () => void 
     if (now.join() === used) return
     used = now.join()
     useTabsOf(now.filter((id) => useDocs.getState().docs.some((d) => spaceOf(d) === id)))
-    changed()
   }
   const back = (e: PopStateEvent) => {
     const id = (e.state as { space?: string } | null)?.space ?? /^\/w\/([^/]+)/.exec(location.pathname)?.[1], file = /\/f\/([^/]+)/.exec(location.pathname)?.[1]

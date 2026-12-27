@@ -94,8 +94,11 @@ export interface SyncStatus {
 
 // AI apps that are connected over MCP. See docs/cloud/MCP.md.
 
-/** What an AI app may do in a workspace. Never more than the person who allowed it. */
+/** What an AI app may do in its workspaces. Never more than the person who allowed it may do in each. */
 export type McpAccess = 'read' | 'edit'
+/** The workspaces of an AI app, by their ids. `all` are those the person is in, also later ones. */
+export type McpReach = 'all' | string[]
+export const reaches = (reach: McpReach, workspace: string) => reach === 'all' || reach.includes(workspace)
 /** An AI app that asks to be connected. `name` is what it says about itself. */
 export interface McpRequest {
   name: string
@@ -104,11 +107,11 @@ export interface McpRequest {
   /** Whether that is on this computer. */
   local: boolean
 }
-/** `query` is that of the page, as it came. `workspace` and `access` are only needed to allow. */
-export interface McpDecision { query: string; allow: boolean; workspace?: string; access?: McpAccess }
-export interface McpApp { id: string; name: string; host: string; workspace: string; access: McpAccess; created: number; /** Null when it was never used. */ used: number | null }
+/** `query` is that of the page, as it came. `workspaces` and `access` are only needed to allow. */
+export interface McpDecision { query: string; allow: boolean; workspaces?: McpReach; access?: McpAccess }
+export interface McpApp { id: string; name: string; host: string; workspaces: McpReach; access: McpAccess; created: number; /** Null when it was never used. */ used: number | null }
 /** A tool as the server lists it. `look` changes nothing that is stored, so access to read is enough. */
 export interface McpToolInfo { name: string; description: string; inputSchema: object; readOnly: boolean; look: boolean }
 /** Between a tab and the hub, as JSON. */
 export type FromTab = { type: 'hello'; id: string; front: boolean } | { type: 'front' } | { type: 'reply'; id: string; result?: unknown; error?: string }
-export type ToTab = { type: 'call'; id: string; name: string; args: Record<string, unknown>; /** The name of the app that calls. */ app: string }
+export type ToTab = { type: 'call'; id: string; name: string; args: Record<string, unknown>; /** The name of the app that calls. */ app: string; /** The workspaces it may use at this moment. */ spaces: string[] }

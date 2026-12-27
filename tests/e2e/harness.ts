@@ -356,6 +356,7 @@ export class Harness {
           onWorkspaceChange: on('workspace-change'),
           fontFile: async (file: string) => Uint8Array.from(atob(await native('fontFile', file)), (c) => c.charCodeAt(0)),
           mcpReadFile: async (path: string) => Uint8Array.from(atob(await native('mcpReadFile', path)), (c) => c.charCodeAt(0)),
+          mcpRemoveWorkspace: async (id: string) => { await native('spaces', 'remove', id, 'by an app') },
           mcpWritePath: (path: string, data: Uint8Array | string, overwrite: boolean) => native('mcpWritePath', path, b64(data), overwrite),
           onMcpCall: on('mcp-call'),
           mcpReply: async (reply: { id: number }) => { waiting.get(reply.id)!(JSON.parse(JSON.stringify(reply))); waiting.delete(reply.id) },

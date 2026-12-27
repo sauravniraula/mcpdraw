@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { FromTab, McpApp } from '../../src/shared/cloud'
+import type { FromTab, McpApp, McpReach } from '../../src/shared/cloud'
 
-const page = vi.hoisted(() => ({ run: vi.fn(), fresh: vi.fn(async () => {}), loaded: vi.fn(), held: [] as string[] }))
-vi.mock('../../src/renderer/src/lib/commands', () => { page.loaded(); return { runCommand: page.run } })
+const page = vi.hoisted(() => ({ run: vi.fn(), fresh: vi.fn(async (_: string) => {}), about: vi.fn(), loaded: vi.fn(), held: [] as string[] }))
+vi.mock('../../src/renderer/src/lib/commands', () => { page.loaded(); return { runCommand: page.run, aboutOf: page.about } })
 vi.mock('../../src/renderer/src/lib/live', () => ({ waitFor: (tries: number) => 100 * 2 ** tries }))
 vi.mock('../../src/renderer/src/web/api', () => ({ upToDate: page.fresh, holdSpace: (w: string) => { page.held.push(w); return () => page.held.splice(page.held.indexOf(w), 1) } }))
 vi.mock('../../src/renderer/src/web/session', () => ({ onApps: (cb: () => void) => { channel.add(cb); return () => channel.delete(cb) } }))
@@ -27,17 +27,17 @@ class Socket {
   close() { this.readyState = 3 }
   open() { this.readyState = 1; this.onopen() }
   end(code = 1006) { this.readyState = 3; this.onclose({ code }) }
-  call(id: string, name: string, args: object = {}) { this.onmessage({ data: JSON.stringify({ type: 'call', id, name, args, app: 'Claude' }) }) }
+  call(id: string, name: string, args: object = {}) { this.onmessage({ data: JSON.stringify({ type: 'call', id, name, args, app: 'Claude', spaces: ['w1'] }) }) }
 }
-const app = (workspace = 'w1'): McpApp => ({ id: 'a1', name: 'Claude', host: 'claude.ai', workspace, access: 'edit', created: 1, used: null })
-let apps: McpApp[], status: number, asked: number, used: string[], mcp: ReturnType<typeof startMcp>, focused: boolean
-const stop = () => mcp.stop()
+const app = (workspaces: McpReach = ['w1']): McpApp => ({ id: 'a1', name: 'Claude', host: 'claude.ai', workspaces, access: 'edit', created: 1, used: null })
+let apps: McpApp[], status: number, asked: number, stop: () => void, focused: boolean
 const settle = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
 const last = () => Socket.all.at(-1)!
 
 beforeEach(async () => {
   vi.useFakeTimers()
-  ;[apps, status, asked, focused, used] = [[app()], 200, 0, true, ['w1']]
+  ;[apps, status, asked, focused] = [[app()], 200, 0, true]
+  page.about.mockReset().mockImplementation((_n: string, _a: unknown, spaces: string[]) => [spaces[0]])
   page.held.length = 0
   useWork.setState({ at: [] })
   Socket.all = []
@@ -50,11 +50,11 @@ beforeEach(async () => {
   vi.stubGlobal('fetch', async (url: string) => { expect(url).toBe('/api/v1/mcp/apps'); asked++; return status === 200 ? Response.json(apps) : new Response('', { status }) })
 })
 afterEach(() => { stop(); vi.useRealTimers(); vi.unstubAllGlobals() })
-const start = async () => { mcp = startMcp(() => used); await settle() }
+const start = async () => { stop = startMcp(); await settle() }
 
 describe('connecting', () => {
-  it('leaves everyone alone who has no app for this workspace', async () => {
-    apps = [app('w2')]
+  it('leaves everyone alone who has no app', async () => {
+    apps = []
     page.loaded.mockClear()
     await start()
     await settle(60 * 60_000)
@@ -66,7 +66,7 @@ describe('connecting', () => {
     apps = [app()]
     channel.forEach((cb) => cb())
     await settle()
-    expect(last().url).toBe('wss://x.test/api/v1/w/w1/mcp')
+    expect(last().url).toBe('wss://x.test/api/v1/hub')
   })
   it('says hello, and when the person comes to the tab', async () => {
     focused = false
@@ -175,7 +175,7 @@ describe('calls', () => {
     last().call('2', 'fast')
     last().onmessage({ data: 'nonsense' })
     await settle()
-    expect(page.run.mock.calls).toEqual([['slow', { a: 1 }, 'w1'], ['fast', {}, 'w1']])
+    expect(page.run.mock.calls).toEqual([['slow', { a: 1 }, ['w1']], ['fast', {}, ['w1']]])
     done.fast(undefined)
     await settle()
     done.slow({ image: 'aGk=' })
@@ -217,57 +217,23 @@ describe('calls', () => {
 })
 
 describe('several workspaces', () => {
-  const socketOf = (w: string) => Socket.all.findLast((s) => s.url.endsWith(`/w/${w}/mcp`) && s.readyState < 2)
-  const call = (s: Socket, id: string, name: string, by = 'Claude') => s.onmessage({ data: JSON.stringify({ type: 'call', id, name, args: {}, app: by }) })
-  it('has a connection to each that is in use and has an app, with one question', async () => {
-    apps = [app('w1'), app('w2'), app('w3')]
-    await start()
-    expect(Socket.all.map((s) => s.url)).toEqual(['wss://x.test/api/v1/w/w1/mcp'])
-    used = ['w4', 'w1', 'w2']
-    mcp.changed()
-    mcp.changed()
-    await settle()
-    expect(Socket.all.map((s) => s.url.at(-5))).toEqual(['1', '2'])
-    Socket.all.forEach((s) => s.open())
-    used = ['w2']
-    mcp.changed()
-    expect([socketOf('w1'), socketOf('w2')?.readyState, asked]).toEqual([undefined, 1, 1])
-    window.dispatchEvent(new Event('focus'))
-    expect(socketOf('w2')!.sent.at(-1)).toEqual({ type: 'front' })
-    // One that breaks off does not take the other along.
-    used = ['w1', 'w2']
-    mcp.changed()
-    await settle()
-    socketOf('w1')!.open()
-    const kept = socketOf('w2')
-    socketOf('w1')!.end()
-    await settle(100)
-    expect([socketOf('w1')?.readyState, socketOf('w2') === kept, asked]).toEqual([0, true, 2])
-  })
-  it('gives every call the workspace of its own hub, also when another one is chosen while it runs', async () => {
-    apps = [app('w1'), app('w2')]
-    used = ['w1', 'w2']
+  const call = (s: Socket, id: string, name: string, by = 'Claude', spaces = ['w1']) => s.onmessage({ data: JSON.stringify({ type: 'call', id, name, args: {}, app: by, spaces }) })
+  it('go through one connection, each call with those that the app may use', async () => {
+    apps = [app(['w1', 'w2']), { ...app('all'), id: 'a2' }]
+    page.about.mockImplementation((_n: string, _a: unknown, spaces: string[]) => [...spaces].reverse())
     const done: (() => void)[] = []
     page.run.mockImplementation(() => new Promise<void>((ok) => { done.push(ok) }))
     await start()
-    const [a, b] = Socket.all
-    a.open(); b.open()
-    call(a, '1', 'x'); call(b, '2', 'x'); call(a, '3', 'x')
+    last().open()
+    call(last(), '1', 'x', 'Claude', ['w1', 'w2']); call(last(), '2', 'x', 'Cursor', ['w3'])
     await settle()
-    expect(page.run.mock.calls.map((c) => c[2])).toEqual(['w1', 'w2', 'w1'])
-    expect(page.held).toEqual(['w1', 'w2', 'w1'])
-    // Nothing on the page needs the first any more, but its answers still have to go out.
-    used = ['w2']
-    mcp.changed()
-    done[0]()
+    expect([Socket.all.length, page.run.mock.calls.map((c) => c[2])]).toEqual([1, [['w1', 'w2'], ['w3']]])
+    // Those it is about are kept current, and stay in use until it is done.
+    expect([page.held, page.fresh.mock.calls.flat()]).toEqual([['w2', 'w1', 'w3'], ['w2', 'w1', 'w3']])
+    expect(useWork.getState().at.map((w) => `${w.app} ${w.workspace}`)).toEqual(['Claude w2', 'Cursor w3'])
+    done.forEach((f) => f())
     await settle()
-    expect([a.readyState, a.sent.at(-1)]).toEqual([1, { type: 'reply', id: '1', result: null }])
-    done[2]()
-    await settle()
-    expect([a.readyState, a.sent.at(-1), b.readyState]).toEqual([3, { type: 'reply', id: '3', result: null }, 1])
-    expect(page.held).toEqual(['w2'])
-    done[1]()
-    await settle()
+    expect(page.held).toEqual([])
   })
   it('knows which app is working, and for half a minute after', async () => {
     let done = () => {}

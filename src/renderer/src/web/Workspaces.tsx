@@ -14,6 +14,8 @@ export function connectAccount(asked: (a: Asked) => void) {
   connectSpaces({
     open: (id) => choose(id),
     rename: async (id, name) => { await ask(auth.organization.update({ data: { name }, organizationId: id })); nameWorkspace(id, name) },
+    make: async (name) => { const id = await createWorkspace(name); addWorkspace({ id, name, role: 'owner' }); return id },
+    erase: async (id) => { await ask(auth.organization.delete({ organizationId: id })); forgetWorkspace(id) },
     newCloud: () => asked({ what: 'new' }),
     people: (id) => asked({ what: 'people', id }),
     leave: (id) => asked({ what: 'leave', id }),

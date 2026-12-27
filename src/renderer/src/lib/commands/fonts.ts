@@ -26,5 +26,5 @@ export const fontCommands: Command[] = [
       if (!known) throw new Error(`"${a.font}" was not added, so it cannot be removed.`)
       await removeFont(known.family, space)
       return { removed: known.family }
-    }, { web: { description: 'Adds a font to the workspace, for everyone in it, or removes one that was added. add_google adds a family of Google Fonts, add_file a .ttf or .otf file that is in the workspace, remove takes an added font away; text set in it then shows in the usual font.' } })
+    }, { web: { description: 'Adds a font to a workspace, for everyone in it, or removes one that was added. It is the library in get_status, or for add_file the one that has the file. add_google adds a family of Google Fonts, add_file a .ttf or .otf file, remove takes an added font away; text set in it then shows in the usual font.' } })
 ]

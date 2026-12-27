@@ -799,6 +799,13 @@ pub async fn spaces_remove(app: AppHandle, sync: State<'_, Syncing>, id: String,
     sync.0.remove(&id).await.map(|()| true)
 }
 
+/// The same without asking, for an AI app that the person told to do it.
+#[tauri::command]
+pub async fn mcp_remove_workspace(mcp: State<'_, crate::mcp::Mcp>, sync: State<'_, Syncing>, id: String) -> Reply<()> {
+    crate::mcp::agent_waits(&mcp)?;
+    sync.0.remove(&id).await
+}
+
 /// Lets open documents and the recent ones follow a folder.
 pub(crate) fn follow(app: &AppHandle, from: &Path, to: Option<&Path>) {
     app.state::<AppState>().follow(from, to);

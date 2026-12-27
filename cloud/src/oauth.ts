@@ -1,6 +1,5 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import type { McpAccess, McpApp, McpRequest } from '../../src/shared/cloud'
-import { roleIn } from './access'
 import { consume, credentials } from './auth'
 import type { App, Env } from './env'
 import { readJson } from './files'
@@ -14,6 +13,7 @@ const CODE_LIFE = 5 * MINUTE, TOKEN_LIFE = 60 * MINUTE, REFRESH_LIFE = 30 * DAY
 /** An answer can get lost on the way, so a refresh token that was replaced works this much longer. */
 const GRACE = MINUTE
 export const MAX_GRANTS = 20
+const MAX_WORKSPACES = 100
 const MAX_FORM = 16 * 1024, MAX_QUERY = 8 * 1024, MAX_ADDRESS = 2048, MAX_REDIRECTS = 20
 /** What an app can ask for. The person decides which one it gets, and `edit` includes `read`. */
 const SCOPES: McpAccess[] = ['read', 'edit']
@@ -230,33 +230,60 @@ const ALIVE = '(refresh_expires > ?1 OR (redeemed = 0 AND code_expires > ?1))'
 
 approvals.post('/mcp/decide', async (c) => {
   // What the page has shown is not believed: everything is checked again.
-  const { query, allow, workspace, access } = await readJson(c, 4 * MAX_QUERY), { env } = c
+  const { query, allow, workspaces, access } = await readJson(c, 4 * MAX_QUERY), { env } = c
   if (typeof query !== 'string' || typeof allow !== 'boolean') throw fail('bad-request', 'This request could not be read.')
   const request = await asked(c, query)
   const back = (answer: Record<string, string>) => c.json({ to: answerTo(env, request, answer) })
   if (request.problem) return back({ error: request.problem.code, error_description: request.problem.message })
   if (!allow) return back({ error: 'access_denied', error_description: 'The person did not allow it' })
-  if (typeof workspace !== 'string' || (access !== 'read' && access !== 'edit')) throw fail('bad-request', 'Choose a workspace and what the app may do.')
-  const { user } = c.var.session, { client, redirect, challenge } = request, id = crypto.randomUUID(), code = secret(), now = Date.now()
+  if (access !== 'read' && access !== 'edit') throw fail('bad-request', 'Choose what the app may do.')
+  const { user } = c.var.session, { client, redirect, challenge } = request, id = crypto.randomUUID(), code = secret(), now = Date.now(), reach = reachOf(workspaces)
   const [made] = await env.DB.batch([
     // Counted in the same statement, so that two approvals at once cannot go over the limit.
-    env.DB.prepare(`INSERT INTO mcp_grant (id, user, workspace, client, name, host, access, created, code, code_expires, challenge, redirect)
-      SELECT ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?1, ?9, ?10, ?11, ?12 WHERE EXISTS (SELECT 1 FROM member WHERE organizationId = ?4 AND userId = ?3)
+    env.DB.prepare(`INSERT INTO mcp_grant (id, user, everything, client, name, host, access, created, code, code_expires, challenge, redirect)
+      SELECT ?2, ?3, ?4 IS NULL, ?5, ?6, ?7, ?8, ?1, ?9, ?10, ?11, ?12 WHERE ${within('?3', '?4')}
         AND (SELECT count(*) FROM mcp_grant WHERE user = ?3 AND ${ALIVE}) < ${MAX_GRANTS}`)
-      .bind(now, id, user.id, workspace, client.id, client.name, placeOf(redirect).host, access, await hashOf(code), now + CODE_LIFE, challenge, redirect),
+      .bind(now, id, user.id, reach, client.id, client.name, placeOf(redirect).host, access, await hashOf(code), now + CODE_LIFE, challenge, redirect),
+    env.DB.prepare('INSERT INTO mcp_reach (grant_id, workspace) SELECT ?1, value FROM json_each(?2) WHERE EXISTS (SELECT 1 FROM mcp_grant WHERE id = ?1)').bind(id, reach ?? '[]'),
     env.DB.prepare('UPDATE mcp_client SET approved = 1 WHERE id = ? AND EXISTS (SELECT 1 FROM mcp_grant WHERE id = ?)').bind(client.id, id)
   ])
   if (!made.meta.changes) {
-    if (!await roleIn(env, user.id, workspace)) throw fail('not-found', 'There is no such workspace, or you are not in it.')
+    if (!await areTheirs(env, user.id, reach)) throw NOT_THEIRS()
     throw fail('too-many', `You can have at most ${MAX_GRANTS} connected apps. Disconnect one first.`)
   }
   return back({ code })
 })
 
+/** What the person chose, as the JSON of a list of ids, or null for all. */
+function reachOf(workspaces: unknown): string | null {
+  if (workspaces === 'all') return null
+  if (!Array.isArray(workspaces) || !workspaces.length || workspaces.length > MAX_WORKSPACES || !workspaces.every((w) => typeof w === 'string' && w.length <= 100)) throw fail('bad-request', 'Choose at least one workspace.')
+  return JSON.stringify([...new Set(workspaces)])
+}
+/** Whether the person is in each of the workspaces, or in any if it is about all. */
+const within = (user: string, reach: string) => `(SELECT count(*) FROM member WHERE userId = ${user} AND (${reach} IS NULL OR organizationId IN (SELECT value FROM json_each(${reach})))) >= max(1, coalesce(json_array_length(${reach}), 1))`
+const areTheirs = async (env: Env, user: string, reach: string | null) => !!await env.DB.prepare(`SELECT ${within('?1', '?2')} AS ok`).bind(user, reach).first<number>('ok')
+const NOT_THEIRS = () => fail('not-found', 'There is no such workspace, or you are not in it.')
+
 approvals.get('/mcp/apps', async (c) => {
-  const { results } = await c.env.DB.prepare(`SELECT id, name, host, workspace, access, created, used FROM mcp_grant WHERE user = ?2 AND ${ALIVE} ORDER BY created DESC, id`)
-    .bind(Date.now(), c.var.session.user.id).all<McpApp>()
-  return c.json<McpApp[]>(results)
+  const { results } = await c.env.DB.prepare(`SELECT id, name, host, access, created, used, CASE everything WHEN 0 THEN (SELECT json_group_array(workspace) FROM mcp_reach WHERE grant_id = mcp_grant.id) END AS reach
+    FROM mcp_grant WHERE user = ?2 AND ${ALIVE} ORDER BY created DESC, id`).bind(Date.now(), c.var.session.user.id).all<Omit<McpApp, 'workspaces'> & { reach: string | null }>()
+  return c.json<McpApp[]>(results.map(({ reach, ...app }) => ({ ...app, workspaces: reach === null ? 'all' : JSON.parse(reach) as string[] })))
+})
+
+/** Other workspaces for an app that is connected. It goes on with the tokens it has. */
+approvals.put('/mcp/apps/:id', async (c) => {
+  const { env } = c, id = c.req.param('id'), user = c.var.session.user.id, reach = reachOf((await readJson(c, 4 * MAX_QUERY)).workspaces)
+  // Each statement checks again whether all of it is allowed, so either everything changes or nothing.
+  const mine = `EXISTS (SELECT 1 FROM mcp_grant WHERE id = ?1 AND user = ?2) AND ${within('?2', '?3')}`
+  const [changed] = await env.DB.batch([
+    env.DB.prepare(`UPDATE mcp_grant SET everything = ?3 IS NULL WHERE id = ?1 AND ${mine}`).bind(id, user, reach),
+    env.DB.prepare(`DELETE FROM mcp_reach WHERE grant_id = ?1 AND ${mine}`).bind(id, user, reach),
+    env.DB.prepare(`INSERT INTO mcp_reach (grant_id, workspace) SELECT ?1, value FROM json_each(coalesce(?3, '[]')) WHERE ${mine}`).bind(id, user, reach)
+  ])
+  if (changed.meta.changes) return c.body(null, 204)
+  if (!await areTheirs(env, user, reach)) throw NOT_THEIRS()
+  throw fail('not-found', 'This app is not connected any more.')
 })
 
 approvals.delete('/mcp/apps/:id', async (c) => {

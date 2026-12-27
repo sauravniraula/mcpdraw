@@ -87,6 +87,7 @@ export const tauriApi: Api = {
   mcpApprovalReply: (reply) => invoke('mcp_approval_reply', reply),
   mcpOpenPath: (path) => invoke('mcp_open_path', { path }),
   mcpReadFile: (path) => bytes('mcp_read_file', { path }),
+  mcpRemoveWorkspace: (id) => invoke('mcp_remove_workspace', { id }),
   mcpWritePath: (path, data, overwrite) => invoke('mcp_write_path', typeof data === 'string' ? new TextEncoder().encode(data) : data, { headers: { 'x-path': encodeURIComponent(path), 'x-overwrite': String(overwrite) } }),
   sync: {
     status: () => invoke('sync_status'),

@@ -127,7 +127,7 @@ They connect to `<APP_URL>/mcp`. [docs/cloud/MCP.md](../docs/cloud/MCP.md) has t
 | Registrations, and looking up apps that identify themselves with an address | 30 each in 10 minutes for each address of the internet, IPv6 by /64. None on localhost |
 | Requests to `/oauth/*` | 600 a minute for each address |
 | Connected apps | 20 for each person |
-| Tabs, and calls that run at once | 50 each for a person in one workspace |
+| Tabs, and calls that run at once | 50 each for a person |
 
 ## Signing in from the desktop app
 

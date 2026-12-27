@@ -351,7 +351,7 @@ test('the mark of a sync neither blinks nor stays away', async ({ app, page }) =
   await expect(row(page, 'Studio. 0 files changed in two places')).toBeVisible()
 })
 
-test('AI apps list, open, make and rename workspaces, and leave the cloud to the person', async ({ app, page }) => {
+test('AI apps list, open, make, rename and delete workspaces', async ({ app, page }) => {
   const root = await open(app, [{ id: 'g', name: 'Garden' }, { id: 't', name: 'Studio', kind: 'cloud' }, { id: 'c1', name: 'Far', away: true }], true)
   const change = (action: string, args: object = {}) => app.call('change_workspaces', { action, ...args })
   expect((await app.call('get_status')).workspaces).toEqual([
@@ -377,8 +377,8 @@ test('AI apps list, open, make and rename workspaces, and leave the cloud to the
   await expect(row(page, 'Cooking')).toBeVisible()
   await expect(row(page, 'Garden')).toHaveAttribute('aria-selected', 'true')
   for (const [action, args, why] of [
-    ['rename', { workspace: 'Studio', name: 'x' }, 'Only the person can rename it'], ['open', { workspace: 'Far' }, 'is not on this computer'], ['stop_sync', { workspace: 'Garden' }, 'is a local workspace'],
-    ['open', { workspace: 'nope' }, 'There is no workspace "nope"'], ['create', {}, 'name is required for action create'], ['open', { workspace: 'g', name: 'x' }, 'name does not apply']
+    ['delete', { workspace: 'Studio' }, 'only works in the web version'], ['remove_from_computer', { workspace: 'Garden' }, 'is a local workspace'], ['open', { workspace: 'Far' }, 'is not on this computer'], ['stop_sync', { workspace: 'Garden' }, 'is a local workspace'],
+    ['open', { workspace: 'nope' }, 'There is no workspace "nope"'], ['create', {}, 'name is required for action create'], ['open', { workspace: 'g', name: 'x' }, 'name does not apply'], ['delete', { workspace: 'g', in_cloud: true }, 'in_cloud does not apply']
   ] as const) await expect(change(action, args)).rejects.toThrow(why)
 
   // What was the switch in the sync dialog, by the id of the cloud too.
@@ -389,6 +389,16 @@ test('AI apps list, open, make and rename workspaces, and leave the cloud to the
   await app.setSpaces((all) => all.map((s) => (s.id === near.id ? { ...s, out: true } : s)))
   await expect(change('stop_sync', { workspace: 'Far' })).rejects.toThrow('signed out')
   expect(app.spaceCalls).toEqual(['create Recipes', `rename ${made.id} Cooking`, 'download c1', 'keepLocal t'])
+  // What was open in it closes, and the open workspace is the library again.
+  await change('open', { workspace: 'Garden' })
+  expect(await change('delete', { workspace: 'Garden' })).toEqual({ deleted: 'g', name: 'Garden', in_trash: true })
+  await expect(row(page, 'Garden')).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: 'seeds.md' })).toHaveCount(0)
+  await expect(row(page, 'My workspace')).toHaveAttribute('aria-selected', 'true')
+  expect(await change('remove_from_computer', { workspace: 'Far' })).toEqual({ removed: near.id, name: 'Far', still_in_cloud: true })
+  const cloud = await change('create', { name: 'Shared', in_cloud: true })
+  expect(cloud).toMatchObject({ name: 'Shared', kind: 'cloud', role: 'owner' })
+  expect(await change('rename', { workspace: cloud.id, name: 'Together' })).toMatchObject({ name: 'Together' })
 })
 
 test('a local workspace gets another folder, and what is open and edited goes along', async ({ app, page }) => {

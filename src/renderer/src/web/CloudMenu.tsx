@@ -8,7 +8,7 @@ import { Dialog } from '../components/Dialog'
 import { saveDoc, spaceOf, toast, useDocs } from '../lib/docs'
 import { useLive } from '../lib/live'
 import { useSpaces } from '../lib/spaces'
-import { inUse, startAccount } from './membership'
+import { startAccount } from './membership'
 import { Account } from './Account'
 import { showInAddress } from './api'
 import { Face } from './Face'
@@ -87,11 +87,11 @@ export function CloudMenu({ me, offer, account }: { me: Me; offer: CloudConfig; 
   }, [path])
 
   useEffect(() => {
-    let mcp: { changed: () => void; stop: () => void } | null = null, gone = false
-    const stop = startAccount(me.user, () => mcp?.changed())
+    let endMcp: (() => void) | null = null, gone = false
+    const stop = startAccount(me.user)
     // Once the app is on screen, because most people have no AI app connected.
-    void import('./mcp').then(({ startMcp }) => { if (!gone) mcp = startMcp(inUse) }, () => {})
-    return () => { gone = true; stop(); mcp?.stop() }
+    void import('./mcp').then(({ startMcp }) => { if (!gone) endMcp = startMcp() }, () => {})
+    return () => { gone = true; stop(); endMcp?.() }
   }, [])
 
   const signOut = () => leave(async () => { await ask(auth.signOut()); await go('/sign-in') }).catch((e: Error) => toast(e.message, true))

@@ -2,12 +2,12 @@ import { DurableObject } from 'cloudflare:workers'
 import { canEdit, CLOSE, type McpAccess, type McpToolInfo, type Role, type ToTab } from '../../src/shared/cloud'
 import type { Env } from './env'
 import { fail } from './http'
-import { APP, FACTS, isObject, MAX_MESSAGE, readUpTo, textOf, type Facts } from './mcp-common'
+import { APP, FACTS, isObject, MAX_MESSAGE, REACH, readUpTo, textOf, type Facts } from './mcp-common'
 import { answer, failed, failure, resultOf, RpcError, short, type ToolResult } from './mcp-protocol'
 import tools from './tools.json'
 
 /**
- * Where the AI apps of one person meet the tabs in which that person has one workspace open. The tools need a real page, so the
+ * Where the AI apps of one person meet the tabs in which that person has the web version open. The tools need a real page, so the
  * hub passes each call to a tab and the answer back to the app. It stores nothing: tabs stay connected while it sleeps, and
  * while a call runs, the request that waits for it keeps the hub awake.
  */
@@ -18,7 +18,7 @@ interface Tab { key: string; session: string; since: number; front: number; read
 interface Running { key: string; done(result: ToolResult): void }
 
 const MAX_TABS = 50, MAX_RUNNING = 50
-const ENDED = failed('This app is not connected to the workspace any more. The person can connect it again.')
+const ENDED = failed('This app is not connected any more. The person can connect it again.')
 
 export class Hub extends DurableObject<Env> {
   /** Both are changed by tests. */
@@ -41,7 +41,7 @@ export class Hub extends DurableObject<Env> {
     let text: string
     try { text = textOf(data) } catch { return failure(null, -32700, 'The message is not a text in UTF-8.', 400) }
     return answer(text, facts.headers, {
-      tools: () => this.tools.filter((t) => mayUse(t, facts.access, facts.role)),
+      tools: () => this.tools.filter((t) => mayUse(t, facts.access, facts.roles)),
       call: (name, args) => this.call(facts, name, args)
     })
   }
@@ -49,7 +49,7 @@ export class Hub extends DurableObject<Env> {
   // ---- Tabs ----
 
   private join(session: string): Response {
-    if (this.tabs().length >= MAX_TABS) return fail('too-many', 'This workspace is open in too many tabs.').getResponse()
+    if (this.tabs().length >= MAX_TABS) return fail('too-many', `${APP} is open in too many tabs.`).getResponse()
     const { 0: client, 1: server } = new WebSocketPair()
     this.ctx.acceptWebSocket(server)
     keep(server, { key: crypto.randomUUID(), session, since: Date.now(), front: 0, ready: false })
@@ -85,11 +85,13 @@ export class Hub extends DurableObject<Env> {
   // ---- Calls ----
 
   /** Asked before and after every call, so that nothing goes on once the app, the person or the browser has lost its access. */
-  private async access(app: Asking, sessions: string[]): Promise<{ access: McpAccess; role: Role; sessions: string[] } | null> {
-    const row = await this.env.DB.prepare(`SELECT g.access, m.role, (SELECT json_group_array(s.id) FROM session s WHERE s.id IN (SELECT value FROM json_each(?2)) AND s.userId = g.user AND s.expiresAt > ?3) AS sessions
-      FROM mcp_grant g JOIN member m ON m.organizationId = g.workspace AND m.userId = g.user WHERE g.id = ?1`)
-      .bind(app.grant, JSON.stringify(sessions), new Date().toISOString()).first<{ access: McpAccess; role: Role; sessions: string }>()
-    return row && { ...row, sessions: JSON.parse(row.sessions) as string[] }
+  private async access(app: Asking, sessions: string[]): Promise<{ access: McpAccess; spaces: { id: string; role: Role }[]; sessions: string[] } | null> {
+    const row = await this.env.DB.prepare(`SELECT g.access, (SELECT json_group_array(json_object('id', m.organizationId, 'role', m.role)) FROM member m WHERE ${REACH}) AS spaces,
+        (SELECT json_group_array(s.id) FROM session s WHERE s.id IN (SELECT value FROM json_each(?2)) AND s.userId = g.user AND s.expiresAt > ?3) AS sessions
+      FROM mcp_grant g WHERE g.id = ?1`)
+      .bind(app.grant, JSON.stringify(sessions), new Date().toISOString()).first<{ access: McpAccess; spaces: string; sessions: string }>()
+    const spaces = row ? JSON.parse(row.spaces) as { id: string; role: Role }[] : []
+    return row && spaces.length ? { access: row.access, spaces, sessions: JSON.parse(row.sessions) as string[] } : null
   }
 
   private async call(app: Asking, name: string, args: Record<string, unknown>): Promise<ToolResult> {
@@ -97,14 +99,35 @@ export class Hub extends DurableObject<Env> {
     if (!tool) throw new RpcError(-32602, `Unknown tool: ${short(name)}`)
     const sessions = [...new Set(this.tabs().map((ws) => tabOf(ws).session))], now = await this.access(app, sessions)
     if (!now) return ENDED
-    if (!mayUse(tool, now.access, now.role)) return failed(now.access === 'read'
-      ? `This app may only look at this workspace, and “${name}” changes something. The person can connect it again and let it edit.`
-      : `The person can only view this workspace, and “${name}” changes something. An owner or admin of the workspace can change that.`)
+    const spaces = now.spaces.map((s) => s.id), these = spaces.length > 1 ? 'these workspaces' : 'this workspace'
+    // Which of them a call is about, only the tab can tell. It looks at the role there, and so does the server when something is stored.
+    if (!mayUse(tool, now.access, now.spaces.map((s) => s.role))) return failed(now.access === 'read'
+      ? `This app may only look at ${these}, and “${name}” changes something. The person can connect it again and let it edit.`
+      : `The person can only view ${these}, and “${name}” changes something. An owner or admin can change that.`)
     const ws = this.front(sessions, now.sessions)
-    if (!ws) return failed(`This workspace is not open in a browser. Ask the person to open ${this.env.APP_URL}/w/${app.workspace} and try again.`)
+    if (!ws) return failed(`${APP} is not open in a browser. Ask the person to open ${this.env.APP_URL}/app and try again.`)
     if (this.running.size >= MAX_RUNNING) return failed('Too many commands are running at once. Wait until some are done.')
-    const result = await this.ask(ws, { type: 'call', id: crypto.randomUUID(), name, args, app: app.app })
-    return await this.access(app, []) ? result : ENDED
+    const since = new Date().toISOString(), result = await this.ask(ws, { type: 'call', id: crypto.randomUUID(), name, args, app: app.app, spaces })
+    // It is about the workspaces themselves, and one that is deleted takes the access to it along.
+    if (name === 'change_workspaces') {
+      if (args.action === 'create' && !result.isError) await this.include(app, result, since)
+      return result
+    }
+    const after = await this.access(app, [])
+    if (!after) return ENDED
+    // The answer can be about any of them, so it is only passed on while all are still open to the app.
+    return spaces.every((id) => after.spaces.some((s) => s.id === id)) ? result : failed('The person changed which workspaces this app may use while this was running, so the answer is left out. The command may be done; check before trying again.')
+  }
+
+  /** An app that made a workspace for the person may use it. Only one of the person, made during the call, so a tab can't let the app into another. */
+  private async include(app: Asking, result: ToolResult, since: string): Promise<void> {
+    const [c] = result.content
+    let made: unknown
+    try { made = JSON.parse(c.type === 'text' ? c.text : '') } catch { return }
+    if (!isObject(made) || typeof made.id !== 'string') return
+    await this.env.DB.prepare(`INSERT OR IGNORE INTO mcp_reach (grant_id, workspace) SELECT g.id, m.organizationId FROM mcp_grant g
+      JOIN member m ON m.userId = g.user AND m.role = 'owner' JOIN organization o ON o.id = m.organizationId WHERE g.id = ?1 AND g.everything = 0 AND o.id = ?2 AND o.createdAt >= ?3`)
+      .bind(app.grant, made.id, since).run()
   }
 
   /** The tab that was in front last, of those that are still signed in. `asked` are the sessions that were looked up, `valid` those that go on. */
@@ -136,5 +159,5 @@ export class Hub extends DurableObject<Env> {
 
 const tabOf = (ws: WebSocket) => ws.deserializeAttachment() as Tab
 const keep = (ws: WebSocket, tab: Tab) => ws.serializeAttachment(tab)
-/** What an app may do is the smaller of its access and the role of the person. */
-const mayUse = (tool: McpToolInfo, access: McpAccess, role: Role) => (access === 'edit' && canEdit(role)) || tool.readOnly || tool.look
+/** What an app may do is the smaller of its access and the role of the person, here in any of its workspaces. */
+const mayUse = (tool: McpToolInfo, access: McpAccess, roles: Role[]) => (access === 'edit' && roles.some(canEdit)) || tool.readOnly || tool.look
