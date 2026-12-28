@@ -594,7 +594,7 @@
   },
   {
     "name": "create_elements",
-    "description": "Adds up to 1000 elements in one undo step and returns their ids, sizes and positions in the same order. Later elements stack above earlier ones; frames go beneath what they surround. Only type is required, plus: text for text, points for drawing and path, from and to for line and arrow, src or path for image. Besides the shapes, path draws any outline of straight and curved pieces, and route makes a line or arrow curved or an elbow connector. Without x and y an element is placed to the right of everything else. Shapes and stickies without a height grow to fit their text; text is always measured; an image keeps its proportions if you give one dimension. Unset styling uses the board default style. A color, size or font can also be \"$Name\", a variable of the board, and then follows it.",
+    "description": "Adds up to 1000 elements in one undo step and returns their ids, sizes and positions in the same order. Later elements stack above earlier ones; frames go beneath what they surround. Only type is required, plus: text for text, points for drawing and path, from and to for line and arrow, src or path for image. Besides the shapes, path draws any outline of straight and curved pieces, and route makes a line or arrow curved or an elbow connector. Without x and y an element is placed to the right of everything else. Shapes and stickies without a height grow to fit their text; text is always measured; an image keeps its proportions if you give one dimension. Unset styling uses the board default style. Elements that make up one thing, such as an icon and its tile, get the same folder. A color, size or font can also be \"$Name\", a variable of the board, and then follows it.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -673,6 +673,11 @@
               "ref": {
                 "type": "string",
                 "description": "A name of your choice that from and to in this call can use as the element id.",
+                "minLength": 1
+              },
+              "folder": {
+                "type": "string",
+                "description": "Folder that keeps the element together with the others of one thing, so that a click selects them as one: a name of your choice, such as \"Icon 96\", which makes one new folder for all elements of this call that have it, or the id of a folder on the board. What is in a frame with layout goes along with that frame by itself. The reply has the ids of new folders.",
                 "minLength": 1
               },
               "name": {
@@ -1012,6 +1017,49 @@
                     },
                     "minItems": 2,
                     "maxItems": 16
+                  },
+                  "oval": {
+                    "type": "object",
+                    "description": "For radial: where the last color is reached, as shares of the box, so x 0.5, y 0.5, radius_x 0.5 and radius_y 0.5 just fit into it, as without this. Good for light from a corner.",
+                    "properties": {
+                      "x": {
+                        "type": "number",
+                        "description": "Middle, from the left.",
+                        "minimum": -10000,
+                        "maximum": 10000
+                      },
+                      "y": {
+                        "type": "number",
+                        "description": "Middle, from the top.",
+                        "minimum": -10000,
+                        "maximum": 10000
+                      },
+                      "radius_x": {
+                        "type": "number",
+                        "description": "Half its width.",
+                        "minimum": 0.000001,
+                        "maximum": 10000
+                      },
+                      "radius_y": {
+                        "type": "number",
+                        "description": "Half its height.",
+                        "minimum": 0.000001,
+                        "maximum": 10000
+                      },
+                      "angle": {
+                        "type": "number",
+                        "description": "Degrees clockwise, 0 when left out.",
+                        "minimum": -360,
+                        "maximum": 360
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "radius_x",
+                      "radius_y"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -1961,6 +2009,49 @@
                     },
                     "minItems": 2,
                     "maxItems": 16
+                  },
+                  "oval": {
+                    "type": "object",
+                    "description": "For radial: where the last color is reached, as shares of the box, so x 0.5, y 0.5, radius_x 0.5 and radius_y 0.5 just fit into it, as without this. Good for light from a corner.",
+                    "properties": {
+                      "x": {
+                        "type": "number",
+                        "description": "Middle, from the left.",
+                        "minimum": -10000,
+                        "maximum": 10000
+                      },
+                      "y": {
+                        "type": "number",
+                        "description": "Middle, from the top.",
+                        "minimum": -10000,
+                        "maximum": 10000
+                      },
+                      "radius_x": {
+                        "type": "number",
+                        "description": "Half its width.",
+                        "minimum": 0.000001,
+                        "maximum": 10000
+                      },
+                      "radius_y": {
+                        "type": "number",
+                        "description": "Half its height.",
+                        "minimum": 0.000001,
+                        "maximum": 10000
+                      },
+                      "angle": {
+                        "type": "number",
+                        "description": "Degrees clockwise, 0 when left out.",
+                        "minimum": -360,
+                        "maximum": 360
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "radius_x",
+                      "radius_y"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -3235,7 +3326,7 @@
   },
   {
     "name": "add_svg",
-    "description": "Turns SVG into ordinary elements in a new folder, in one undo step, so that every part can be recolored and edited: give svg to add markup, or image to replace an SVG image on the board. Paths, basic shapes, groups, use, transforms, style sheets, strokes, and gradients become paths, shapes and lines. not_converted names what a board has no equivalent for, such as filters, patterns and text; it was left out or simplified. To keep an SVG exactly as it is, add it as an image with create_elements.",
+    "description": "Turns SVG into ordinary elements in a new folder, in one undo step, so that every part can be recolored and edited: give svg to add markup, or image to replace an SVG image on the board. Paths, basic shapes, groups, use, transforms, style sheets, strokes and gradients become paths, shapes and lines, blurs and shadows become effects, and clip paths and masks become mask groups. An element with an id or a title gets that as its name, and a group with one becomes a folder of its own. To put it together with other elements, such as the tile behind an icon, give folder. not_converted names what a board has no equivalent for, such as patterns, text and other filters; it was left out or simplified. To keep an SVG exactly as it is, add it as an image with create_elements.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3282,7 +3373,11 @@
         },
         "name": {
           "type": "string",
-          "description": "Name of the folder. The title in the SVG when left out."
+          "description": "Name of the new folder. The title in the SVG when left out."
+        },
+        "folder": {
+          "type": "string",
+          "description": "Id of a folder that the new one goes into, on top of what is in it, such as one that create_elements made for the tile behind an icon."
         },
         "color": {
           "type": "string",

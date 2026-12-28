@@ -43,7 +43,8 @@ export const TOPICS: Record<string, Topic> = {
       'A screen is one frame with the size of the device: 390 x 844 phone, 820 x 1180 tablet, 1440 x 900 desktop, 1920 x 1080 slide. Longer pages keep the width and grow in height.',
       'Lay out screens in reading order: a flow from left to right with 80 to 120 between frames, alternatives of a screen beneath it with 160 between rows. Same top edge for all in a row.',
       'A frame shows its name above it on the board. Keep that for screens. Frames inside a screen take `hide_title` true and `stroke_width` 0, and `fill` "#ffffff00" when they only hold things together.',
-      'A folder keeps together what belongs together but is not one auto layout frame: an illustration of many paths, a drawing with its labels. `edit_layers {action: "group"}` with a `name` makes one. What is on a frame already moves with it and needs no folder.',
+      'Whatever a person would point at as one thing is one folder, unless it is one frame with auto layout: an icon with the tile behind it, a logo with its caption, a chart with its labels. A click then selects all of it. This holds on a frame too: the frame moves what is on it, but a click there takes the single layers.',
+      'Give the parts the same `folder` when you make them with `create_elements`. `add_svg {folder}` puts artwork into the folder of what is behind it, and `edit_layers {action: "group"}` with a `name` groups what is already there. For a set of the same things, such as an icon in three sizes, each one is a folder.',
       'Give each layer the `name` of what it is for: "Total", "Email field", "Submit button". Name it when you create it. Two or three levels are enough; no folder around a single thing.',
       'Use the same names for the same parts in every screen. Names are how the person, and you in a later session, find things with `read_elements {search: "Total"}`.'
     ],
@@ -53,7 +54,7 @@ export const TOPICS: Record<string, Topic> = {
         { type: 'frame', ref: 'home', name: 'Home', x: 0, y: 0, width: 390, height: 844, layout: { direction: 'vertical', gap: 24, padding: [64, 24, 24, 24] } },
         { type: 'frame', ref: 'detail', name: 'Expense', x: 490, y: 0, width: 390, height: 844, layout: { direction: 'vertical', gap: 24, padding: [64, 24, 24, 24] } }] } }
     ],
-    mistakes: ['Layers called "Rectangle" or "Frame 12".', 'All screens on top of each other at 0, 0, or flows that jump around.', 'One page per screen, so that no flow can be seen as a whole.', 'Folders in folders in folders that each hold one thing.']
+    mistakes: ['Layers called "Rectangle" or "Frame 12".', 'All screens on top of each other at 0, 0, or flows that jump around.', 'One page per screen, so that no flow can be seen as a whole.', 'Folders in folders in folders that each hold one thing.', 'The paths of an icon in a folder, and its tile and label loose beside it.']
   },
 
   variables: {
@@ -194,7 +195,7 @@ export const TOPICS: Record<string, Topic> = {
       'Change a card with `edit_text {element, edits}`, and only the part that is different, not the whole source.',
       'A Markdown document: one title, then sections with headings that say something, short paragraphs, lists for things that are a list, tables for comparing.',
       'HTML: one complete file with its styles in it. It runs on its own, apart from the app and from other files on the board.',
-      'Images come in with `path` or `src`. Set `image_fit` to "fill" when the box has other proportions than the picture, or it is stretched. An icon that needs the colors of the board goes in with `add_svg`, which makes shapes of it.',
+      'Images come in with `path` or `src`. Set `image_fit` to "fill" when the box has other proportions than the picture, or it is stretched. An icon that needs the colors of the board goes in with `add_svg`, which makes shapes of it, and with `folder` lies in one folder with its tile.',
       'New files go into the library that `get_status` names, with names a person would give. Do not close, overwrite or export anything nobody asked for.'
     ],
     steps: [

@@ -2,7 +2,7 @@ import type { Board, Style } from '../../canvas/board'
 import { flip } from '../../canvas/arrange'
 import { makeDoc } from '../../canvas/CanvasView'
 import { ANCHORS, bendPoint, bendTo, bindPoint, bounds, boxFromPoints, center, fitRings, lineWith, pathRings, resolveBindings, withRoute } from '../../canvas/geometry'
-import { BLENDS, BOLD, CAPS, EFFECTS, FRAME_LINE, isBold, JOINS, MAX_LINE, MAX_LINES, MAX_PATH_POINTS, MAX_SPACING, MAX_STROKE, MAX_STROKES, MAX_SUBPATH_POINTS, MAX_SUBPATHS, MIN_LINE, MIN_SPACING, readFont, REGULAR, uid, weightOf, type Blend, type Corners, type Effect, type Gradient, type Stroke, type Bind, type Box, type Cap, type Dash, type DrawEl, type El, type Join, type LineEl, type PathEl, type PathPt, type Pt, type ShapeEl, type ShapeKind, type TextEl } from '../../canvas/model'
+import { BLENDS, BOLD, CAPS, EFFECTS, FRAME_LINE, isBold, JOINS, MAX_LINE, MAX_LINES, MAX_OVAL, MAX_PATH_POINTS, MAX_SPACING, MAX_STROKE, MAX_STROKES, MAX_SUBPATH_POINTS, MAX_SUBPATHS, MIN_LINE, MIN_OVAL, MIN_SPACING, readFont, REGULAR, uid, weightOf, type Blend, type Corners, type Effect, type Gradient, type Stroke, type Bind, type Box, type Cap, type Dash, type DrawEl, type El, type Join, type LineEl, type PathEl, type PathPt, type Oval, type Pt, type ShapeEl, type ShapeKind, type TextEl } from '../../canvas/model'
 import { hasCorners, textArea } from '../../canvas/outline'
 import { penStyle, togglePoint } from '../../canvas/pen'
 import { GRID, snapMove } from '../../canvas/snap'
@@ -34,12 +34,12 @@ export interface Fields extends LinkFields {
   name?: string; x?: number; y?: number; width?: number; height?: number; rotation?: number; opacity?: number; locked?: boolean; hidden?: boolean
   text?: string; text_runs?: TextRun[]; font_size?: number; text_color?: string; text_align?: 'left' | 'center' | 'right'; bold?: boolean; font_weight?: number; line_height?: number; letter_spacing?: number; max_lines?: number; font?: string
   fill?: string; hide_title?: boolean; stroke?: string; stroke_width?: number; stroke_widths?: number[]; strokes?: { color: string; ref?: string; width: number; dash?: 'solid' | 'dashed' | 'dotted'; align?: 'inside' | 'center' | 'outside' }[]; dash?: Dash; cap?: Cap; join?: Join; radius?: number; corner_radii?: number[]; stroke_align?: 'inside' | 'center' | 'outside'
-  gradient?: { type?: Gradient['type']; angle?: number; stops: { at: number; color: string; ref?: string }[] }; blend?: Blend
+  gradient?: { type?: Gradient['type']; angle?: number; stops: { at: number; color: string; ref?: string }[]; oval?: { x: number; y: number; radius_x: number; radius_y: number; angle?: number } }; blend?: Blend
   effects?: { type: string; x?: number; y?: number; blur?: number; spread?: number; color?: string; ref?: string; opacity?: number }[]; flip?: 'none' | 'horizontal' | 'vertical' | 'both'
   points?: Point[]; subpaths?: Point[][]; closed?: boolean; from?: End; to?: End; arrows?: 'none' | 'start' | 'end' | 'both'; route?: Route; bend?: Pt
   content?: string; src?: string; path?: string
 }
-export interface NewElement extends Fields { type: string; ref?: string }
+export interface NewElement extends Fields { type: string; ref?: string; folder?: string }
 type Sized = 'width' | 'height' | 'radius' | 'stroke_width' | 'font_size'
 /** Fields as a client gives them, where a size can also be the name of one. */
 export type Given<F extends Fields = Fields> = Omit<F, Sized | 'layout'> & Partial<Record<Sized, number | string>> & { layout?: (Omit<LayoutFields, 'gap' | 'padding'> & { gap?: number | string; padding?: number | number[] | string }) | null }
@@ -93,7 +93,10 @@ export const FIELDS: Record<string, Schema> = {
   }, ['color', 'width']), 0, MAX_STROKES),
   gradient: object({
     type: choice('linear when left out.', ['linear', 'radial']), angle: number('For linear, as in CSS: 0 goes up, 90 to the right, 180 (default) down.'),
-    stops: list('Colors along the gradient.', object({ at: number('From 0 to 1.', 0, 1), color: color('Color.') }, ['at', 'color']), 2, 16)
+    stops: list('Colors along the gradient.', object({ at: number('From 0 to 1.', 0, 1), color: color('Color.') }, ['at', 'color']), 2, 16),
+    oval: object({
+      x: number('Middle, from the left.', -MAX_OVAL, MAX_OVAL), y: number('Middle, from the top.', -MAX_OVAL, MAX_OVAL), radius_x: number('Half its width.', MIN_OVAL, MAX_OVAL), radius_y: number('Half its height.', MIN_OVAL, MAX_OVAL), angle: number('Degrees clockwise, 0 when left out.', -360, 360)
+    }, ['x', 'y', 'radius_x', 'radius_y'], 'For radial: where the last color is reached, as shares of the box, so x 0.5, y 0.5, radius_x 0.5 and radius_y 0.5 just fit into it, as without this. Good for light from a corner.')
   }, ['stops'], 'Fills a shape, closed path or frame instead of fill. Setting fill removes it.'),
   effects: list('Shadows and blurs, replacing all there are. An empty list removes them. Not for cards.', object({
     type: choice('background_blur blurs what is behind the element, so its fill should be translucent, such as "#ffffff66".', EFFECTS.map((t) => t.replace('-', '_'))),
@@ -131,7 +134,7 @@ const at2 = (at: string, field: string) => (at ? `${at}.${field}` : field)
 /** Refuses fields the type does not have, and colors the screen and the exporter would not both understand. */
 export function checkFields(type: string, f: Given, at: string) {
   for (const k of Object.keys(f)) {
-    if (k === 'type' || k === 'ref' || k === 'refs' || k === 'ids' || COMMON.includes(k) || ACCEPTS[type].includes(k)) continue
+    if (k === 'type' || k === 'ref' || k === 'refs' || k === 'ids' || k === 'folder' || COMMON.includes(k) || ACCEPTS[type].includes(k)) continue
     const hint = LINE === ACCEPTS[type] && BOX.includes(k) ? ' Use from and to, or transform_elements.' : type === 'drawing' && k === 'closed' ? ' Use arrange_elements with close_shape to turn it into a closed path.' : ''
     throw new Error(`${at2(at, k)} does not apply to type ${type}.${hint} It accepts: ${[...COMMON, ...ACCEPTS[type]].join(', ')}.`)
   }
@@ -140,6 +143,7 @@ export function checkFields(type: string, f: Given, at: string) {
   for (const k of ['fill', 'stroke', 'text_color'] as const) if (f[k] !== undefined) checkColor(f[k], at2(at, k), k === 'fill' && (type in SHAPE_OF || type === 'path'))
   f.text_runs?.forEach((s, i) => { if (s.text_color !== undefined) checkColor(s.text_color, `${at2(at, 'text_runs')}[${i}].text_color`) })
   f.gradient?.stops.forEach((s, i) => checkColor(s.color, `${at2(at, 'gradient')}.stops[${i}].color`))
+  if (f.gradient?.oval && f.gradient.type !== 'radial') throw new Error(`${at2(at, 'gradient')}.oval needs type "radial".`)
   f.strokes?.forEach((s, i) => checkColor(s.color, `${at2(at, 'strokes')}[${i}].color`))
   f.effects?.forEach((e, i) => { if (e.color !== undefined) checkColor(e.color, `${at2(at, 'effects')}[${i}].color`) })
   if (f.crop && f.image_fit && f.image_fit !== 'crop') throw new Error(`${at2(at, 'crop')} needs image_fit "crop", not "${f.image_fit}".`)
@@ -164,6 +168,9 @@ export function checkFields(type: string, f: Given, at: string) {
   const { w, h } = boxFromPoints(f.points.flatMap((p) => (Array.isArray(p) ? [{ x: p[0], y: p[1] }] : [p, ...(p.in ? [p.in] : []), ...(p.out ? [p.out] : [])])))
   if (!w && !h) throw new Error(`${at2(at, 'points')} are all at the same place, so nothing would show.`)
 }
+/** A gradient's oval in the fields that callers use, and back. */
+const ovalFrom = ({ radius_x: rx, radius_y: ry, angle = 0, ...at }: NonNullable<NonNullable<Fields['gradient']>['oval']>): Oval => ({ ...at, rx, ry, angle })
+const ovalFields = ({ x, y, rx, ry, angle }: Oval) => ({ x: share(x), y: share(y), radius_x: share(rx), radius_y: share(ry), ...(angle ? { angle: r(angle) } : {}) })
 const checkPlain = (v: string, at: string, none?: boolean) => checkColor(v, at, none)
 export function checkColor(v: string, at: string, none = false) {
   if (none && v === 'none') return
@@ -284,7 +291,7 @@ export function change(e: El, f: Fields, at: string, find: Find, space?: string 
   if (f.radius !== undefined && n.radii) n.radii = undefined
   if (f.corner_radii) n.radii = f.corner_radii as Corners
   if (f.stroke_align) n.strokeAlign = f.stroke_align === 'center' ? undefined : f.stroke_align
-  if (f.gradient) n.gradient = { type: f.gradient.type ?? 'linear', angle: f.gradient.angle ?? 180, stops: f.gradient.stops.toSorted((a, b) => a.at - b.at) }
+  if (f.gradient) n.gradient = { type: f.gradient.type ?? 'linear', angle: f.gradient.angle ?? 180, stops: f.gradient.stops.toSorted((a, b) => a.at - b.at), ...(f.gradient.type === 'radial' && f.gradient.oval ? { oval: ovalFrom(f.gradient.oval) } : {}) }
   else if (f.fill !== undefined && n.gradient) n.gradient = undefined
   if (f.stroke_width !== undefined && n.strokeWidths) n.strokeWidths = undefined
   if (f.strokes) n.strokes = f.strokes.length ? f.strokes.map((s): Stroke => ({ color: s.color, ...(s.ref ? { ref: s.ref } : {}), width: s.width, dash: s.dash ?? 'solid', align: s.align === 'inside' || s.align === 'outside' ? s.align : undefined })) : undefined
@@ -454,7 +461,7 @@ export function describe(e: El, z: number, full: boolean, alone = false, vars: V
     if (e.type === 'path' || e.type === 'line') Object.assign(out, { cap: e.cap, join: e.join })
     if ('radii' in e && e.radii) out.corner_radii = e.radii
     else if (typeOf(e) === 'rectangle' || ('radius' in e && (e.radius || e.refs?.radius))) out.radius = own('radius', (e as ShapeEl).radius)
-    if ('gradient' in e) out.gradient = e.gradient && { ...e.gradient, stops: e.gradient.stops.map(named) }
+    if ('gradient' in e) out.gradient = e.gradient && { ...e.gradient, stops: e.gradient.stops.map(named), ...(e.gradient.oval ? { oval: ovalFields(e.gradient.oval) } : {}) }
     if (e.type === 'shape' || e.type === 'frame' || (e.type === 'path' && e.closed)) {
       out.stroke_align = e.strokeAlign ?? 'center'
       out.strokes = e.strokes?.map((s) => ({ ...named(s), align: s.align ?? 'center' }))

@@ -236,3 +236,41 @@ test('ends and corners can be chosen, copied, exported and set by AI apps', asyn
   await expect(app.call('update_elements', { updates: [{ ids: ['p'], cap: 'pointy' }] })).rejects.toThrow('cap must be one of butt, round, square')
   await expect(app.call('create_elements', { elements: [{ type: 'ellipse', join: 'round' }] })).rejects.toThrow('join does not apply to type ellipse')
 })
+
+test('AI apps can keep what is one thing in one folder', async ({ app }) => {
+  await app.openBoard([rect('a', 0, 0), rect('b', 60, 0, { groupId: 'old' })], [{ id: 'old', name: 'Old' }])
+  const icon = svg('<g id="Mark"><path id="Sail" d="M20 180L100 20v160z"/><path d="M110 180h70l-70-90z"/></g><circle id="Sun" cx="170" cy="30" r="20"/>')
+  const { created, folders } = await app.call('create_elements', { elements: [
+    { type: 'rectangle', name: 'Tile', folder: 'Icon 96', x: 200, y: 0, width: 96, height: 96 }, { type: 'rectangle', name: 'Tile', folder: 'Icon 48', x: 320, y: 0, width: 48, height: 48 },
+    { type: 'text', name: 'Label', folder: 'Icon 96', x: 200, y: 110, text: 'Large' }, { type: 'rectangle', x: 400, y: 0 }, { type: 'ellipse', folder: 'old', x: 60, y: 60 }] })
+  expect(folders.map((f: Any) => f.name)).toEqual(['Icon 96', 'Icon 48'])
+  const large = folders[0].id, got = await app.call('add_svg', { svg: icon, folder: large, x: 212, y: 12, width: 72, name: 'Artwork' })
+  expect(got).toMatchObject({ in_folder: large, count: 3 })
+  const { elements, groups } = await app.saveAs(), inside = (id: string): string[] => { const g = groups.find((x: Any) => x.id === id); return g ? [...inside(g.parentId), g.name] : [] }
+  expect(elements.filter((e: Any) => inside(e.groupId)[0] === 'Icon 96').map((e: Any) => [e.name, ...inside(e.groupId)])).toEqual([
+    ['Tile', 'Icon 96'], ['Label', 'Icon 96'], ['Sail', 'Icon 96', 'Artwork', 'Mark'], [undefined, 'Icon 96', 'Artwork', 'Mark'], ['Sun', 'Icon 96', 'Artwork']])
+  expect(elements.find((e: Any) => e.id === created[3].id).groupId).toBeUndefined()
+  expect(elements.find((e: Any) => e.id === created[4].id).groupId).toBe('old')
+
+  // A frame with layout in a folder has its children with it, and the folder is one undo step with the rest.
+  const card = await app.call('create_elements', { elements: [{ type: 'frame', ref: 'f', folder: 'Card', x: 600, y: 0, layout: {} }, { type: 'text', in_frame: 'f', text: 'Hi' }, { type: 'rectangle', folder: 'Card', x: 600, y: 200 }] })
+  const all = (await app.saveAs()).elements.filter((e: Any) => card.created.some((c: Any) => c.id === e.id))
+  expect(all.map((e: Any) => e.groupId)).toEqual([0, 1, 2].map(() => card.folders[0].id))
+  await app.call('undo_redo', { action: 'undo' })
+  expect((await app.saveAs()).groups.map((g: Any) => g.name).sort()).toEqual(['Artwork', 'Icon 48', 'Icon 96', 'Mark', 'Old'])
+  for (const [args, error] of [[{ folder: ' ' }, 'folder must not be empty'], [{ folder: '0123456789ab' }, 'no folder with the id']] as const) await expect(app.call('create_elements', { elements: [{ type: 'rectangle', ...args }] })).rejects.toThrow(error)
+  await expect(app.call('add_svg', { svg: icon, folder: 'nope' })).rejects.toThrow('no folder with the id')
+})
+
+test('AI apps can place a radial gradient', async ({ app, page }) => {
+  await app.openBoard([])
+  const oval = { x: 0, y: 1, radius_x: 0.75, radius_y: 0.25, angle: 30 }, stops = [{ at: 0, color: '#ffffff' }, { at: 1, color: '#2f5bea' }]
+  const { created: [{ id }] } = await app.call('create_elements', { elements: [{ type: 'rectangle', width: 200, height: 100, gradient: { type: 'radial', stops, oval } }] })
+  await expect(page.locator(`[data-element="${id}"] radialGradient`)).toHaveAttribute('gradientTransform', 'matrix(129.9038 37.5 -25 21.6506 0 100)')
+  const read = async () => (await app.call('read_elements', { ids: [id], detail: 'full' })).elements[0].gradient
+  expect(await read()).toMatchObject({ type: 'radial', stops, oval })
+  // What was read can be written back.
+  await app.call('update_elements', { updates: [{ ids: [id], gradient: await read() }] })
+  expect((await app.saveAs()).elements[0].gradient.oval).toEqual({ x: 0, y: 1, rx: 0.75, ry: 0.25, angle: 30 })
+  await expect(app.call('update_elements', { updates: [{ ids: [id], gradient: { stops, oval } }] })).rejects.toThrow('oval needs type "radial"')
+})

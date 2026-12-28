@@ -5,7 +5,7 @@ Before you change a board:
 - For one change or a quick sketch, do only that. Before designing screens, a flow or components, read get_design_guide; it has topics for each part of the work.
 
 When you design:
-- One page per subject (edit_pages), one named frame per screen, named folders for what belongs together (edit_layers).
+- One page per subject (edit_pages), one named frame per screen, a named folder for each thing of several parts, such as an icon and its tile, also on a frame (folder in create_elements and add_svg).
 - Rows, columns, cards and buttons are frames with layout. Put children in with in_frame instead of placing them by hand.
 - Colors, sizes and fonts that repeat become variables named "Group / Name" (change_variables). Use them as "$Group / Name", not by value.
 - What repeats becomes a component (arrange_elements with create_component). Its copies from duplicate_elements are instances that follow it, on every page.
