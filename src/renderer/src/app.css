@@ -213,7 +213,7 @@ main > section { position: absolute; inset: 0 0 var(--inset); }
 .document-panes:not(.split) .pane.source { border-right: 0; }
 .document-panes > [role='separator'] { outline: none; }
 .document-panes > [role='separator']:is(:hover, :active, :focus-visible) { background: linear-gradient(to right, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); }
-.paper { max-width: 744px; margin: 0 auto; padding: 44px 48px 96px; }
+.paper { max-width: 960px; margin: 0 auto; padding: 44px 48px 96px; }
 .paper .markdown-body { font-size: 16px; }
 .code-editor, .code-editor .cm-editor { height: 100%; }
 .code-editor .cm-editor.cm-focused { outline: none; }
