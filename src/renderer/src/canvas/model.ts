@@ -29,7 +29,9 @@ export const EFFECTS = ['drop-shadow', 'inner-shadow', 'layer-blur', 'background
 export const BLENDS = ['normal', 'darken', 'multiply', 'color-burn', 'lighten', 'screen', 'color-dodge', 'overlay', 'soft-light', 'hard-light', 'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity'] as const
 export type Blend = (typeof BLENDS)[number]
 /** `angle` is that of CSS: 0 points up, 90 to the right. `at` goes from 0 to 1. */
-export interface Gradient { type: 'linear' | 'radial'; angle: number; stops: { at: number; color: string; ref?: string }[] }
+export interface Gradient { type: 'linear' | 'radial'; angle: number; stops: { at: number; color: string; ref?: string }[]; /** Where a radial one is. It fills the box from its middle when absent. */ oval?: Oval }
+/** The oval at which a radial gradient ends, in shares of the box: its middle and radii. It is turned before it is stretched to the box. */
+export interface Oval { x: number; y: number; rx: number; ry: number; angle: number }
 /** Top left, top right, bottom right, bottom left. */
 export type Corners = [number, number, number, number]
 /** Rounded corners of a box. `radii` is there when they differ. */
@@ -341,10 +343,17 @@ function effectsOf(v: unknown): Effect[] | undefined {
   })
   return all.length ? all.slice(0, MAX_EFFECTS) : undefined
 }
+export const MIN_OVAL = 1e-6, MAX_OVAL = 1e4
+function ovalOf(v: unknown): Oval | undefined {
+  if (!isObj(v) || ![v.x, v.y, v.rx, v.ry].every(isNum)) return undefined
+  const size = (r: unknown) => between(r, MIN_OVAL, MAX_OVAL, 0.5)
+  return { x: between(v.x, -MAX_OVAL, MAX_OVAL, 0.5), y: between(v.y, -MAX_OVAL, MAX_OVAL, 0.5), rx: size(v.rx), ry: size(v.ry), angle: between(v.angle, -360, 360, 0) }
+}
 function gradientOf(v: unknown): Gradient | undefined {
   if (!isObj(v) || !Array.isArray(v.stops)) return undefined
   const stops = v.stops.filter(isObj).slice(0, MAX_STOPS).map((s) => ({ at: between(s.at, 0, 1, 0), color: color(s.color, '#000000'), ...refOf(s) })).sort((a, b) => a.at - b.at)
-  return stops.length < 2 ? undefined : { type: oneOf<Gradient['type']>(v.type, ['linear', 'radial'], 'linear'), angle: between(v.angle, -360, 360, 180), stops }
+  const type = oneOf<Gradient['type']>(v.type, ['linear', 'radial'], 'linear'), oval = type === 'radial' ? ovalOf(v.oval) : undefined
+  return stops.length < 2 ? undefined : { type, angle: between(v.angle, -360, 360, 180), stops, ...(oval ? { oval } : {}) }
 }
 const alignOf = (v: unknown): 'inside' | 'outside' | undefined => (v === 'inside' || v === 'outside' ? v : undefined)
 export const MAX_STROKES = 8, MAX_STROKE = 1000

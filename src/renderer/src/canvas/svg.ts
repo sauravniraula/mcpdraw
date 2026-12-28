@@ -330,7 +330,12 @@ function outlineLength(e: ShapeEl, radius: number): number {
 function gradientSvg(g: Gradient | undefined, w: number, h: number, id: string): string {
   if (!g) return ''
   const stops = g.stops.map((s) => `<stop offset="${fine(s.at)}" stop-color="${esc(s.color)}"/>`).join('')
-  if (g.type === 'radial') return `<radialGradient id="${id}">${stops}</radialGradient>`
+  if (g.type === 'radial') {
+    if (!g.oval) return `<radialGradient id="${id}">${stops}</radialGradient>`
+    const { x, y, rx, ry, angle } = g.oval, t = (angle * Math.PI) / 180, cos = Math.cos(t), sin = Math.sin(t)
+    const to = [w * cos * rx, h * sin * rx, -w * sin * ry, h * cos * ry, w * x, h * y].map(fine).join(' ')
+    return `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="matrix(${to})">${stops}</radialGradient>`
+  }
   const t = (g.angle * Math.PI) / 180, x = Math.sin(t), y = -Math.cos(t), half = (Math.abs(w * x) + Math.abs(h * y)) / 2
   return `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${fine(w / 2 - x * half)}" y1="${fine(h / 2 - y * half)}" x2="${fine(w / 2 + x * half)}" y2="${fine(h / 2 + y * half)}">${stops}</linearGradient>`
 }

@@ -3,7 +3,7 @@ import type { Board } from './board'
 import { bounds, center, corners, rotate, union } from './geometry'
 import { pictureBox } from './images'
 import type { Layers } from './links'
-import { MAX_ELEMENTS, readContent, uid, type Box, type El, type ImageEl, type Pt } from './model'
+import { MAX_ELEMENTS, readContent, uid, type Box, type El, type Group, type ImageEl, type Pt } from './model'
 import { convertSvg, overlap, shift, stretch, svgSize, times, turn, type Matrix, type Tag } from './svg-shapes'
 
 /** Reads SVG that nobody checked and puts it on a board as shapes. The conversion itself is in svg-shapes.ts. */
@@ -83,9 +83,9 @@ function none(missing: string[]): never {
 }
 
 /** Shapes in a new folder. They go through the same checks as a file. */
-function folderOf(els: El[], name: string, more: { parentId?: string; frameId?: string } = {}): Layers & { id: string } {
-  const id = uid(), { elements, groups } = readContent(els.map((e) => ({ ...e, groupId: id })), [{ id, name }])
-  return { id, elements: more.frameId ? elements.map((e) => ({ ...e, frameId: more.frameId })) : elements, groups: groups.map((g) => ({ ...g, parentId: more.parentId })) }
+function folderOf(els: El[], inner: Group[], name: string, more: { parentId?: string; frameId?: string } = {}): Layers & { id: string } {
+  const id = uid(), { elements, groups } = readContent(els.map((e) => ({ ...e, groupId: e.groupId ?? id })), [{ id, name }, ...inner.map((g) => ({ ...g, parentId: g.parentId ?? id }))])
+  return { id, elements: more.frameId ? elements.map((e) => ({ ...e, frameId: more.frameId })) : elements, groups: groups.map((g) => (g.id === id ? { ...g, parentId: more.parentId } : g)) }
 }
 const titleOf = (root: Tag) => (root.children.find((c) => c.name === 'title')?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 100)
 const FULL = `A board can hold ${MAX_ELEMENTS} elements, and these shapes would not fit.`
@@ -96,6 +96,8 @@ export interface Placing {
   /** One of them keeps the proportions. */
   width?: number; height?: number
   name?: string
+  /** The folder that the new one goes into. */
+  parentId?: string
   /** What `currentColor` stands for. Black when left out, as in an image. */
   ink?: string
 }
@@ -112,9 +114,9 @@ export function addSvg(board: Board, text: string, to: Placing): Added {
   const w = Math.max(box.w, 0.01), h = Math.max(box.h, 0.01), k = to.width ? to.width / w : to.height ? to.height / h : Math.min(1, LARGEST / Math.max(w, h))
   const x = to.width && to.height ? to.width / w : k, y = to.width && to.height ? to.height / h : k, c = to.center ?? { x: 0, y: 0 }
   const p = to.corner ?? { x: Math.round(c.x - (box.w * x) / 2), y: Math.round(c.y - (box.h * y) / 2) }
-  const { elements, missing } = convertSvg(root, readColor, times(shift(p.x, p.y), times(stretch(x, y), shift(-box.x, -box.y))), to.ink)
+  const { elements, groups, missing } = convertSvg(root, readColor, times(shift(p.x, p.y), times(stretch(x, y), shift(-box.x, -box.y))), to.ink)
   if (!elements.length) none(missing)
-  const made = folderOf(elements, to.name?.trim() || titleOf(root) || 'SVG')
+  const made = folderOf(elements, groups, to.name?.trim() || titleOf(root) || 'SVG', { parentId: to.parentId })
   if (!board.insert([made])) throw new Error(FULL)
   return { folder: made.id, elements: made.elements, missing }
 }
@@ -147,7 +149,7 @@ export function convertImages(board: Board, ids: string[]): { made: (Added & { f
     if (e.effects && !one) missing.add('effects of the image')
     if (e.opacity < 1 && !one && overlap(got.elements.slice(0, 300))) missing.add('transparency across overlapping shapes')
     const els = got.elements.map((s): El => ({ ...s, opacity: s.opacity * e.opacity, blend: e.blend ?? s.blend, hidden: e.hidden, ...(one ? { effects: e.effects } : {}) }))
-    return { ...folderOf(els, e.name ?? (titleOf(root) || 'SVG'), { parentId: e.groupId, frameId: e.frameId }), instead: e.id }
+    return { ...folderOf(els, got.groups, e.name ?? (titleOf(root) || 'SVG'), { parentId: e.groupId, frameId: e.frameId }), instead: e.id }
   })
   if (!board.insert(parts)) throw new Error(FULL)
   return { made: parts.map((p) => ({ folder: p.id, elements: p.elements, missing: [], from: p.instead })), missing: [...missing] }

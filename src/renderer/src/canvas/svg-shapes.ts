@@ -1,8 +1,10 @@
-import { combine, ringPoints } from './boolean'
+import { combine, mapRings, ringPoints, ringsOf, type Rings } from './boolean'
 import { pathSegs, segsBox } from './curves'
-import { bounds, boxFromPoints, center, cornerReaches, corners, fitRings, intersects, lineWith, mapPath, MITER } from './geometry'
-import { BLENDS, CAPS, JOINS, MAX_ELEMENTS, MAX_PATH_POINTS, MAX_SUBPATH_POINTS, MAX_SUBPATHS, uid, type Blend, type Box, type Dash, type El, type Gradient, type LineEl, type PathEl, type PathPt, type Pt, type ShapeEl } from './model'
+import { bounds, boxFromPoints, center, cornerReaches, corners, fitRings, inkReach, intersects, lineSegs, lineWith, mapPath, MITER } from './geometry'
+import { BLENDS, CAPS, JOINS, MAX_ELEMENTS, MAX_PATH_POINTS, MAX_SUBPATH_POINTS, MAX_OVAL, MAX_SUBPATHS, MIN_OVAL, uid, type Blend, type Box, type Dash, type Effect, type El, type Gradient, type Group, type LineEl, type PathEl, type PathPt, type Pt, type ShapeEl } from './model'
 import { boxSegs, outlineSegs } from './outline'
+import { effectReach } from './svg'
+import { readFilter, readFilterFunctions, type Look } from './svg-filters'
 
 /**
  * Turns the elements of an SVG file into elements of a board. It works on plain data that `svg-import.ts` reads, so nothing
@@ -13,7 +15,8 @@ import { boxSegs, outlineSegs } from './outline'
 export interface Tag { name: string; attrs: Map<string, string>; children: Tag[]; parent?: Tag; text: string }
 /** Any CSS colour as #rrggbb with its opacity, or null when it is not one. */
 export type ReadColor = (color: string) => { hex: string; alpha: number } | null
-export interface Converted { elements: El[]; missing: string[] }
+/** Elements without a folder, and folders without a parent, are the outermost. */
+export interface Converted { elements: El[]; groups: Group[]; missing: string[] }
 
 /** `[a, b, c, d, e, f]` as in SVG. */
 export type Matrix = [number, number, number, number, number, number]
@@ -154,7 +157,7 @@ export function readPath(d: string): { rings: Ring[]; broken: boolean } {
 }
 
 const INHERITED = ['color', 'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-opacity', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'visibility', 'paint-order', 'marker-start', 'marker-mid', 'marker-end'] as const
-const OWN = ['opacity', 'display', 'transform', 'transform-origin', 'clip-path', 'mask', 'filter', 'mix-blend-mode', 'overflow', 'stop-color', 'stop-opacity'] as const
+const OWN = ['opacity', 'display', 'transform', 'transform-origin', 'clip-path', 'mask', 'filter', 'mix-blend-mode', 'overflow', 'stop-color', 'stop-opacity', 'clip-rule', 'mask-type'] as const
 type Prop = (typeof INHERITED)[number] | (typeof OWN)[number]
 type Style = Partial<Record<Prop, string>>
 const PROPS = new Set<string>([...INHERITED, ...OWN]), COLORS = new Set<string>(['color', 'fill', 'stroke', 'stop-color'])
@@ -255,6 +258,15 @@ const MAX_TAGS = 200_000, MAX_DEPTH = 200, MAX_DATA = 20_000_000, MAX_STOPS = 16
 const PATIENCE = 3000
 const TOO_MUCH = 'This SVG is too detailed to turn into shapes.'
 const OVERLAP = 'transparency across overlapping shapes'
+/** Twice the standard deviation, like all blurs of a board, which allows no more than this. */
+const MAX_BLUR = 500
+/** Names that drawing programs make up. They say nothing about what something is. */
+const MADE_UP = /^(?:svg|svgid|g|path|rect|circle|ellipse|line|poly\w*|use|image|text|layer|group|vector|frame|shape|clip|mask|union|subtract|rectangle|star)?[\s_#.-]*[\d_.\s-]*$/i
+/** What an element of a file is called, or undefined when nobody named it. */
+function nameOf(tag: Tag): string | undefined {
+  const name = (tag.children.find((c) => c.name === 'title')?.text ?? tag.attrs.get('id') ?? '').replace(/_x([0-9a-f]{2})_/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16))).replace(/[\s_]+/g, ' ').trim()
+  return name && name.length <= 60 && !MADE_UP.test(name) ? name : undefined
+}
 
 const hex2 = (v: number) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')
 const withAlpha = ({ hex, alpha }: Solid) => (alpha < 1 ? hex + hex2(alpha * 255) : hex)
@@ -275,7 +287,7 @@ function windowOf(stops: Stop[], a: number, b: number): Stop[] {
 
 /** `place` puts the picture, which has the size of `svgSize`, on the board. `ink` is what `currentColor` stands for. */
 export function convertSvg(root: Tag, readColor: ReadColor, place: Matrix = SAME, ink = '#000000'): Converted {
-  const out: El[] = [], missing = new Set<string>(), miss = (what: string) => { missing.add(what) }
+  const out: El[] = [], groups: Group[] = [], missing = new Set<string>(), miss = (what: string) => { missing.add(what) }
   const ids = new Map<string, Tag>(), css: string[] = []
   for (const all = [root]; all.length;) {
     const t = all.pop()!, id = t.attrs.get('id')
@@ -287,6 +299,8 @@ export function convertSvg(root: Tag, readColor: ReadColor, place: Matrix = SAME
   }
   const rules = readRules(css.join('\n'), miss), colors = new Map<string, Solid | null>(), using = new Set<Tag>()
   let tags = 0, data = 0, spent = 0
+  /** How much of an element its masks let show at most. */
+  const limits = new Map<string, Box>()
 
   const colorOf = (v: string) => { if (!colors.has(v)) colors.set(v, readColor(v)); return colors.get(v)! }
   const target = (v: string | undefined): Tag | undefined => {
@@ -352,7 +366,7 @@ export function convertSvg(root: Tag, readColor: ReadColor, place: Matrix = SAME
     const c = center(e), local = times(shift(-e.x, -e.y), times(times(shift(c.x, c.y), turn(-e.rotation)), shift(-c.x, -c.y)))
     const to = times(times(times(local, m), own ? [box.w, 0, 0, box.h, box.x, box.y] : SAME), extra ?? SAME), back = inverse(to)
     const x = (k: string, or: string) => length(get(k) ?? or, own ? 1 : view.w, 0), y = (k: string, or: string) => length(get(k) ?? or, own ? 1 : view.h, 0)
-    let seen: Stop[], gradient: Pick<Gradient, 'type' | 'angle'>
+    let seen: Stop[], gradient: Omit<Gradient, 'stops'>
     if (paint.gradient.name === 'linearGradient') {
       const p = { x: x('x1', '0%'), y: y('y1', '0%') }, d = { x: x('x2', '100%') - p.x, y: y('y2', '0%') - p.y }, len = d.x * d.x + d.y * d.y
       if (!len || !back) return flat(last)
@@ -368,11 +382,20 @@ export function convertSvg(root: Tag, readColor: ReadColor, place: Matrix = SAME
       if (!(r > 0) || !back) return flat(last)
       // Measured from the middle of the box in halves of its size, the board's circle is always the one with radius 1.
       const unit = times(times(stretch(2 / e.w, 2 / e.h), shift(-e.w / 2, -e.h / 2)), to), mid = at(unit, c), size = r * Math.sqrt(Math.abs(area(unit)))
-      const near = (v: number) => Math.abs(v) < 0.02 * Math.max(1, size), [p, q] = [[unit[0], unit[1]], [unit[2], unit[3]]].map(([u, v]) => ({ x: u * r, y: v * r }))
-      if (!near(mid.x) || !near(mid.y) || !near(Math.hypot(p.x, p.y) - size) || !near(Math.hypot(q.x, q.y) - size) || Math.abs(p.x * q.x + p.y * q.y) > 0.02 * size * size || Math.hypot(f.x - c.x, f.y - c.y) > 0.02 * r) miss('radial gradients away from the middle')
-      if (!(size > 0) || !Number.isFinite(size)) return flat(last)
-      seen = windowOf(stops, 0, 1 / size)
-      gradient = { type: 'radial', angle: 180 }
+      const near = (v: number) => Math.abs(v) < 0.02 * Math.max(1, size), columns = (m: Matrix) => [[m[0], m[1]], [m[2], m[3]]].map(([u, v]) => ({ x: u * r, y: v * r })), [p, q] = columns(unit)
+      if (!near(mid.x) || !near(mid.y) || !near(Math.hypot(p.x, p.y) - size) || !near(Math.hypot(q.x, q.y) - size) || Math.abs(p.x * q.x + p.y * q.y) > 0.02 * size * size) {
+        // Any stretched and turned circle is an oval with two axes at right angles.
+        const box = times(stretch(1 / e.w, 1 / e.h), to), o = at(box, c), [u, v] = columns(box), a = u.x * u.x + v.x * v.x, b = u.y * u.y + v.y * v.y, ab = u.x * u.y + v.x * v.y
+        const rx = Math.sqrt((a + b) / 2 + Math.hypot((a - b) / 2, ab)), ry = Math.abs(u.x * v.y - u.y * v.x) / rx
+        if (!(ry >= MIN_OVAL) || !(rx <= MAX_OVAL) || !(Math.abs(o.x) <= MAX_OVAL) || !(Math.abs(o.y) <= MAX_OVAL)) return flat(last)
+        seen = windowOf(stops, 0, 1)
+        gradient = { type: 'radial', angle: 180, oval: { x: round(o.x, 1e6), y: round(o.y, 1e6), rx: round(rx, 1e6), ry: round(ry, 1e6), angle: Math.hypot((a - b) / 2, ab) < 1e-9 ? 0 : round((Math.atan2(2 * ab, a - b) * 90) / Math.PI, 1e3) } }
+      } else {
+        if (!(size > 0) || !Number.isFinite(size)) return flat(last)
+        seen = windowOf(stops, 0, 1 / size)
+        gradient = { type: 'radial', angle: 180 }
+      }
+      if (Math.hypot(f.x - c.x, f.y - c.y) > 0.02 * r) miss('radial gradients with a focus')
     }
     if (/^(reflect|repeat)$/.test(get('spreadMethod') ?? '')) miss('repeating gradients')
     if (seen.every((s) => s.hex === seen[0].hex && s.alpha === seen[0].alpha)) return flat(seen[0])
@@ -499,28 +522,172 @@ export function convertSvg(root: Tag, readColor: ReadColor, place: Matrix = SAME
     return null
   }
 
-  /** What an area cuts away. All that is outside goes; something that only reaches over the edge stays whole. */
-  function clip(from: number, m: Matrix, area: Box) {
-    const b = boxFromPoints(corners(area).map((p) => at(m, p))), spare = 0.01 * Math.max(b.w, b.h)
-    for (let i = out.length - 1; i >= from; i--) {
-      const e = bounds(out[i])
-      if (!intersects(e, b)) out.splice(i, 1)
-      else if (e.x < b.x - spare || e.y < b.y - spare || e.x + e.w > b.x + b.w + spare || e.y + e.h > b.y + b.h + spare) miss('clipping')
-    }
+  const folders = new Map<string, Group>()
+  /** The folders something is in, from the closest one out. */
+  const pathOf = (id = '') => { const all: string[] = []; for (let g = folders.get(id); g; g = folders.get(g.parentId ?? '')) all.push(g.id); return all }
+  /** Everything since `from` that is in no folder yet, and the folders since `had` that are in none, go into a new one. */
+  function wrap(from: number, had: number, name: string): string {
+    const folder: Group = { id: uid(), name }
+    for (let i = from; i < out.length; i++) if (!out[i].groupId) out[i] = { ...out[i], groupId: folder.id }
+    for (let i = had; i < groups.length; i++) groups[i].parentId ??= folder.id
+    groups.push(folder)
+    folders.set(folder.id, folder)
+    return folder.id
   }
-  function clipBy(from: number, tag: Tag | undefined, m: Matrix, view: Scene['view']) {
-    if (!tag || out.length === from) return
-    const [only, more] = tag.children.filter((c) => c.name !== 'title' && c.name !== 'desc'), box = only?.name === 'rect' && !more ? drawingOf(only, view) : null
-    // Design tools clip whole drawings to their own edge. That needs nothing, as long as nothing sticks out.
-    if (!box || box.round !== 'rect' || box.radius || tag.attrs.get('clipPathUnits') === 'objectBoundingBox') return miss('clipping')
-    clip(from, times(times(m, readTransform(tag.attrs.get('transform')) ?? SAME), readTransform(only.attrs.get('transform')) ?? SAME), segsBox(pathSegs(box.rings[0].pts, true)))
+  /** The box in which something of an element shows, or null when its masks hide all of it. `ink` counts strokes as well. */
+  function shownOf(e: El, ink: boolean): Box | null {
+    const b = bounds(e), by = effectReach(e) + (ink ? inkReach(e) : 0), all = { x: b.x - by, y: b.y - by, w: b.w + by * 2, h: b.h + by * 2 }, max = limits.get(e.id)
+    if (!max) return all
+    if (!intersects(all, max)) return null
+    const x = Math.max(all.x, max.x), y = Math.max(all.y, max.y)
+    return { x, y, w: Math.min(all.x + all.w, max.x + max.w) - x, h: Math.min(all.y + all.h, max.y + max.h) - y }
+  }
+  /** Drops elements, and masks that have nothing left to cut. */
+  function keep(from: number, had: number, stays: (e: El) => boolean) {
+    for (let i = out.length; i-- > from;) if (!out[i].mask && !stays(out[i])) out.splice(i, 1)
+    const used = new Set(out.slice(from).filter((e) => !e.mask).flatMap((e) => pathOf(e.groupId)))
+    for (let i = out.length; i-- > from;) if (out[i].mask && !used.has(out[i].groupId!)) out.splice(i, 1)
+    for (let i = groups.length; i-- > had;) if (!used.has(groups[i].id)) groups.splice(i, 1)
+  }
+  /**
+   * Shows everything since `from` only inside of an area. That takes a mask only where something sticks out. In the end
+   * `what` is named when the area is too detailed for one.
+   */
+  function cut(from: number, had: number, area: Rings, what: string, ink = true) {
+    const box = segsBox(area.flat()), spare = 0.01 * Math.max(box.w, box.h), empty = !area.length || !(box.w > 0) || !(box.h > 0)
+    keep(from, had, (e) => { const b = shownOf(e, ink); return !empty && !!b && intersects(b, box) })
+    if (out.length === from) return
+    const back = turnedBox(area), els = out.slice(from).filter((e) => !e.mask)
+    if (back ? els.every((e) => fitsIn(e, back, ink)) : els.every((e) => { const b = shownOf(e, ink)!; return b.x >= box.x - spare && b.y >= box.y - spare && b.x + b.w <= box.x + box.w + spare && b.y + b.h <= box.y + box.h + spare }) && covers(area, els.map((e) => shownOf(e, ink)!))) return
+    const [first, ...others] = area.map(ringPoints)
+    if (first.length > MAX_PATH_POINTS || others.length > MAX_SUBPATHS || others.some((r) => r.length > MAX_PATH_POINTS) || others.reduce((n, r) => n + r.length, 0) > MAX_SUBPATH_POINTS) return miss(what)
+    const groupId = wrap(from, had, 'Mask group')
+    out.splice(from, 0, fitRings<PathEl>({ id: uid(), type: 'path', name: 'Mask', mask: true, groupId, x: 0, y: 0, w: 0, h: 0, rotation: 0, opacity: 1, points: [], closed: true, fill: '#d9d9d9', stroke: '#1f2430', strokeWidth: 0, dash: 'solid' }, [first, ...others], true))
+    if (out.length > MAX_ELEMENTS) throw new Error(TOO_MUCH)
+    for (const e of out.slice(from)) limits.set(e.id, within(limits.get(e.id), box))
+  }
+  /** Leads from the board to a square of 1 by 1 for an area that is a rectangle, however it is turned. Null for any other. */
+  function turnedBox(area: Rings): Matrix | null {
+    const [ring, more] = area
+    if (more || ring.length !== 4 || ring.some((s) => s.c1 || s.c2)) return null
+    const [a, b, c, d] = ring.map((s) => s.a), size = Math.hypot(c.x - a.x, c.y - a.y)
+    return Math.hypot(a.x + c.x - b.x - d.x, a.y + c.y - b.y - d.y) > 1e-6 * size ? null : inverse([b.x - a.x, b.y - a.y, d.x - a.x, d.y - a.y, a.x, a.y])
+  }
+  /** Whether all of an element is in such a rectangle. It is measured in the directions of that, where a turned one does not seem larger than it is. */
+  function fitsIn(e: El, back: Matrix, ink: boolean): boolean {
+    const cutTo = limits.has(e.id) ? shownOf(e, ink)! : null, by = cutTo ? 0 : effectReach(e) + (ink ? inkReach(e) : 0), spare = 0.01
+    const rings = cutTo ? [boxSegs(cutTo.w, cutTo.h, [0, 0, 0, 0]).map((s) => ({ a: { x: s.a.x + cutTo.x, y: s.a.y + cutTo.y }, b: { x: s.b.x + cutTo.x, y: s.b.y + cutTo.y } }))] : e.type === 'line' ? [lineSegs(e)] : ringsOf(e)
+    const b = segsBox(mapRings(rings, (p) => at(back, p)).flat()), x = by * Math.hypot(back[0], back[2]) - spare, y = by * Math.hypot(back[1], back[3]) - spare
+    return b.x - x >= 0 && b.y - y >= 0 && b.x + b.w + x <= 1 && b.y + b.h + y <= 1
+  }
+  const within = (a: Box | undefined, b: Box): Box => { if (!a) return b; const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y); return { x, y, w: Math.max(0, Math.min(a.x + a.w, b.x + b.w) - x), h: Math.max(0, Math.min(a.y + a.h, b.y + b.h) - y) } }
+  /** Combining outlines, as long as there is time for it. */
+  function merged(op: 'union' | 'subtract' | 'intersect', areas: Rings[]): Rings | null {
+    const from = Date.now()
+    try { return spent > PATIENCE ? null : combine(op, areas) } catch { return null } finally { spent += Date.now() - from }
+  }
+  const covers = (area: Rings, boxes: Box[]) => boxes.length < 20 && boxes.every((b) => merged('subtract', [[boxSegs(b.w, b.h, [0, 0, 0, 0])].map((r) => mapRings([r], (p) => ({ x: p.x + b.x, y: p.y + b.y }))[0]), area])?.length === 0)
+
+  /** A box around what was drawn since `from`, in the units that `m` leads from. */
+  function boxIn(from: number, m: Matrix): Box | null {
+    const back = inverse(m), pts = out.slice(from).filter((e) => !e.mask).flatMap(corners)
+    return back && pts.length ? boxFromPoints(pts.map((p) => at(back, p))) : null
+  }
+  /** What a clip path or mask adds to its area. `light` is how much of what is behind it shows, or null when that is not the same everywhere. */
+  interface Piece { rings: Rings; light: number | null }
+  function piecesOf(tag: Tag, parent: Style, m: Matrix, view: Scene['view'], how: 'clip' | 'light' | 'alpha', fade: number, note: (soft: boolean) => void, depth = 0): Piece[] {
+    if (++tags > MAX_TAGS) throw new Error(TOO_MUCH)
+    if (DEFINITIONS.has(tag.name) || depth > MAX_DEPTH) return []
+    const style = styleOf(tag, parent), here = times(m, readTransform(style.transform) ?? SAME), deeper = (t: Tag, by: Matrix) => piecesOf(t, style, by, view, how, how === 'clip' ? 1 : fade * share(style.opacity, 1), note, depth + 1)
+    if (style.display === 'none') return []
+    if (how !== 'clip' && ((style.mask && style.mask !== 'none') || (style.filter && style.filter !== 'none'))) note(true)
+    const by = style['clip-path'] && style['clip-path'] !== 'none' ? link(style['clip-path'])?.tag : undefined
+    let made: Piece[] = []
+    if (tag.name === 'use') {
+      const to = target(tag.attrs.get('href'))
+      if (!to || using.has(to)) return []
+      using.add(to)
+      made = deeper(to, times(here, shift(length(tag.attrs.get('x'), view.w, 0), length(tag.attrs.get('y'), view.h, 0))))
+      using.delete(to)
+    } else if ((tag.name === 'g' || tag.name === 'a') && how !== 'clip') made = tag.children.flatMap((c) => deeper(c, here))
+    else {
+      const d = drawingOf(tag, view)
+      if (!d) { if (tag.name === 'text' ? saysSomething(tag) : NOT_DRAWN.has(tag.name) || tag.name === 'svg') note(false); return [] }
+      if (style.visibility === 'hidden') return []
+      const closed = d.rings.filter((r) => r.pts.length > 2 || r.pts.some((p) => p.in || p.out)).map((r) => mapPath(r.pts, (p) => at(here, p)))
+      const odd = /evenodd/i.test(style[how === 'clip' ? 'clip-rule' : 'fill-rule'] ?? ''), rings = (odd ? evenOdd(closed).rings : closed).map((r) => pathSegs(r, true))
+      let light: number | null = 1
+      if (how !== 'clip') {
+        const fill = paintOf(style.fill ?? '#000000', style), stroke = paintOf(style.stroke ?? 'none', style)
+        if (stroke && length(style['stroke-width'], 1, 1) > 0) note(true)
+        if (!fill) return []
+        const luma = (hex: string) => 0.2126 * parseInt(hex.slice(1, 3), 16) / 255 + 0.7152 * parseInt(hex.slice(3, 5), 16) / 255 + 0.0722 * parseInt(hex.slice(5, 7), 16) / 255
+        light = 'hex' in fill ? fill.alpha * share(style['fill-opacity'], 1) * share(style.opacity, 1) * fade * (how === 'light' ? luma(fill.hex) : 1) : null
+      }
+      if (rings.length) made = [{ rings, light }]
+    }
+    const only = by && made.length ? areaOf(by, here, view, () => null, 'clip')?.rings : undefined
+    return only ? made.flatMap((p) => { const rings = merged('intersect', [p.rings, only]); return rings ? [{ ...p, rings }] : [p] }) : made
+  }
+  /** The area of a `clipPath` or `mask` on the board, and how much shows inside of it. Null when it cannot be told. */
+  function areaOf(tag: Tag, m: Matrix, view: Scene['view'], own: () => Box | null, how: 'clip' | 'mask'): { rings: Rings; light: number; soft: boolean } | null {
+    if (using.has(tag)) return null
+    const style = styleOf(tag, {}), shares = tag.attrs.get(how === 'clip' ? 'clipPathUnits' : 'maskContentUnits') === 'objectBoundingBox', box = shares ? own() : null
+    if (shares && !box) return null
+    let base = times(m, how === 'clip' ? (readTransform(style.transform) ?? SAME) : SAME), known = true, soft = false
+    if (box) base = times(base, [box.w, 0, 0, box.h, box.x, box.y])
+    using.add(tag)
+    const kind = how === 'clip' ? 'clip' : /alpha/.test(style['mask-type'] ?? '') ? 'alpha' : 'light', inner = shares ? { w: 1, h: 1 } : view
+    const pieces = tag.children.flatMap((c) => piecesOf(c, style, base, inner, kind, 1, (s) => { if (s) soft = true; else known = false }))
+    using.delete(tag)
+    if (!known || (!pieces.length && soft)) return null
+    // Black on a mask hides again what is beneath it. In between, the brightest counts for all of it.
+    const shows = (p: Piece) => p.light === null || p.light > 0.02, levels = pieces.flatMap((p) => (p.light !== null && shows(p) ? [p.light] : [])), light = Math.max(0, ...levels, ...(pieces.some((p) => p.light === null) ? [1] : []))
+    if (pieces.some((p) => p.light === null) || levels.some((l) => light - l > 0.02)) soft = true
+    let rings: Rings = [], group: Rings[] = []
+    const flush = () => { if (!group.length) return true; const all = rings.length ? [rings, ...group] : group, made = all.length === 1 ? all[0] : merged('union', all); group = []; if (made) rings = made; return !!made }
+    for (const p of pieces) {
+      if (shows(p)) { group.push(p.rings); continue }
+      if (kind !== 'light') continue
+      if (!flush()) return null
+      const left = rings.length ? merged('subtract', [rings, p.rings]) : rings
+      if (!left) return null
+      rings = left
+    }
+    if (!flush()) return null
+    // It can be clipped itself, in the units of what it is for.
+    const outer = style['clip-path'] && style['clip-path'] !== 'none' ? link(style['clip-path'])?.tag : undefined
+    if (outer && rings.length) {
+      using.add(tag)
+      const more = areaOf(outer, m, view, own, 'clip'), both = more && merged('intersect', [rings, more.rings])
+      using.delete(tag)
+      if (!both) return null
+      rings = both
+    }
+    return { rings, light: light > 0.98 ? 1 : light, soft }
+  }
+
+  /** Gives everything since `from` the shadows and blur of a filter. */
+  function lit(from: number, look: Look, m: Matrix) {
+    const scale = Math.sqrt(Math.abs(area(m))), parts = out.slice(from).filter((e) => !e.mask), size = (std: number) => Math.min(MAX_BLUR, round(std * 2 * scale, 1e3))
+    if (!look.exact || out.slice(from).some((e) => e.mask)) miss('filters')
+    if (parts.length > 1 && overlap(parts.slice(0, 300))) miss('effects of whole groups')
+    for (let i = from; i < out.length; i++) {
+      const e = out[i]
+      if (e.mask) continue
+      const own = 'fill' in e && e.fill !== 'none' ? e.fill : 'stroke' in e ? e.stroke : '#000000', soft = e.effects?.find((f) => f.type === 'layer-blur'), blur = Math.min(MAX_BLUR, Math.hypot(soft?.type === 'layer-blur' ? soft.blur : 0, size(look.std)))
+      const cast = look.shadows.map((s): Effect => ({ type: s.inner ? 'inner-shadow' : 'drop-shadow', x: round(m[0] * s.x + m[2] * s.y), y: round(m[1] * s.x + m[3] * s.y), blur: size(s.std), spread: round(s.spread * scale), color: s.hex ?? own.slice(0, 7), opacity: round(s.alpha) }))
+      const effects = [...cast, ...(e.effects ?? []).filter((f) => f !== soft), ...(blur ? [{ type: 'layer-blur' as const, blur }] : [])]
+      if (effects.length > 8) miss('filters')
+      if (effects.length) out[i] = { ...e, effects: effects.slice(-8) }
+    }
   }
 
   function visit(tag: Tag, parent: Scene, frame?: { w?: number; h?: number }) {
     if (DEFINITIONS.has(tag.name) || (tag.name === 'symbol' && !frame)) return
     if (++tags > MAX_TAGS) throw new Error(TOO_MUCH)
     if (parent.depth > MAX_DEPTH) throw new Error('This SVG is nested too deeply.')
-    const style = styleOf(tag, parent.style), from = out.length
+    const style = styleOf(tag, parent.style), from = out.length, had = groups.length
     if (style.display === 'none') return
     if (tag.children.some((c) => /^(animate|set$)/.test(c.name))) miss('animations')
     let own = readTransform(style.transform)
@@ -535,7 +702,7 @@ export function convertSvg(root: Tag, readColor: ReadColor, place: Matrix = SAME
     const scene: Scene = { ...parent, m: times(parent.m, own), style, opacity: parent.opacity * opacity, blend: blend ?? parent.blend, depth: parent.depth + 1 }, { view } = scene
     const inside = (s: Scene) => { for (const c of tag.children) visit(c, s) }
     const x = (k: string, or = 0) => length(tag.attrs.get(k), view.w, or), y = (k: string, or = 0) => length(tag.attrs.get(k), view.h, or)
-    let container = true
+    let container = true, leaf: Box | null = null
     switch (tag.name) {
       case 'g': case 'a': inside(scene); break
       case 'switch': { const c = tag.children.find((c) => c.name !== 'foreignObject' && !c.attrs.get('requiredExtensions')); if (c) visit(c, scene); break }
@@ -544,7 +711,7 @@ export function convertSvg(root: Tag, readColor: ReadColor, place: Matrix = SAME
         if (!(w > 0) || !(h > 0)) return
         inside({ ...scene, m: times(place, fitView(tag, w, h)), view: box ? { w: box.w, h: box.h } : { w, h } })
         // The edge of a picture that does not say how large it is means nothing.
-        if ((parent.depth || svgSize(root).known) && !/^(visible|auto)$/.test(style.overflow ?? '')) clip(from, place, { x: 0, y: 0, w, h })
+        if ((parent.depth || svgSize(root).known) && !/^(visible|auto)$/.test(style.overflow ?? '')) cut(from, had, mapRings([boxSegs(w, h, [0, 0, 0, 0])], (p) => at(place, p)), 'clipping', false)
         break
       }
       case 'use': {
@@ -564,19 +731,44 @@ export function convertSvg(root: Tag, readColor: ReadColor, place: Matrix = SAME
         if (!d) return
         container = false
         if (!d.round && [style['marker-start'], style['marker-mid'], style['marker-end']].some((v) => v && v !== 'none')) miss('markers')
+        if (d.rings.length) leaf = segsBox(d.rings.flatMap((r) => pathSegs(r.pts, r.closed)))
         draw(d, scene)
+        const name = nameOf(tag)
+        if (name) for (let i = from; i < out.length; i++) out[i] = { ...out[i], name }
       }
     }
     if (out.length === from) return
-    if (style.filter && style.filter !== 'none') miss('filters')
-    if (style.mask && style.mask !== 'none') miss('masks')
-    if (style['clip-path'] && style['clip-path'] !== 'none') clipBy(from, link(style['clip-path'])?.tag, scene.m, view)
-    if (container && (opacity < 1 || blend) && overlap(out.slice(from, from + 300))) miss(opacity < 1 ? OVERLAP : 'blending of groups')
+    // In this order, as in a browser: the filter, then the clip, then the mask.
+    if (style.filter && style.filter !== 'none') {
+      const to = link(style.filter), look = to ? (to.tag?.name === 'filter' && !to.rest ? readFilter(to.tag, colorOf) : null) : readFilterFunctions(style.filter, colorOf, (v) => length(v, NaN, NaN))
+      if (look) lit(from, look, scene.m); else if (!to || to.tag) miss('filters')
+    }
+    const around = () => leaf ?? boxIn(from, scene.m)
+    if (style['clip-path'] && style['clip-path'] !== 'none') {
+      const to = link(style['clip-path']), area = to?.tag && areaOf(to.tag, scene.m, view, around, 'clip')
+      if (area) cut(from, had, area.rings, 'clipping'); else if (!to || to.tag) miss('clipping')
+    }
+    if (out.length > from && style.mask && style.mask !== 'none') {
+      const to = link(style.mask), area = to?.tag && areaOf(to.tag, scene.m, view, around, 'mask')
+      if (area) {
+        if (area.soft) miss('soft masks')
+        if (area.light < 1) for (let i = from; i < out.length; i++) if (!out[i].mask) out[i] = { ...out[i], opacity: out[i].opacity * area.light }
+        cut(from, had, area.rings, 'masks')
+      } else if (!to || to.tag) miss('masks')
+    }
+    if (out.length === from) return
+    // What someone named and that has several parts stays a thing of its own.
+    const name = container && tag.name === 'g' ? nameOf(tag) : undefined, tops = name ? new Set(out.slice(from).map((e) => pathOf(e.groupId).at(-1) ?? e.id)).size : 0
+    if (name && tops > 1) wrap(from, had, name)
+    else if (name && !out[from].groupId) out[from] = { ...out[from], name: out[from].name ?? name }
+    else if (name) { const folder = folders.get(pathOf(out[from].groupId).at(-1)!)!; if (folder.name === 'Mask group') folder.name = name }
+    if (container && (opacity < 1 || blend) && overlap(out.slice(from, from + 300).filter((e) => !e.mask))) miss(opacity < 1 ? OVERLAP : 'blending of groups')
   }
 
   const { w, h } = svgSize(root)
   visit(root, { m: place, style: {}, opacity: 1, view: { w, h }, depth: 0 }, { w, h })
-  return { elements: out, missing: [...missing] }
+  // A name for the whole picture is that of its folder already.
+  return { elements: out, groups, missing: [...missing] }
 }
 
 /** Whether any two of these lie over each other. Faded one by one, they show through where the whole would not. */
