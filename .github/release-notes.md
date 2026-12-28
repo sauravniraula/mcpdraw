@@ -1,5 +1,10 @@
 Openpleat is an editor for Markdown, HTML and edgeless boards, with a built-in MCP server.
 
+**New in 0.4.5**
+
+- **Wider Markdown preview.** It uses more of a large window, also for documents shared on the web.
+- **Fixed:** exporting a document could turn the app from dark to light on a Mac.
+
 **New in 0.4.4**
 
 - **AI apps and workspaces.** AI apps can now also delete local workspaces, which go to the trash, make and rename workspaces in the cloud, and take one off this computer while it stays in the cloud.
