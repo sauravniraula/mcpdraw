@@ -202,25 +202,32 @@ async fn pdfs(app: &AppHandle) {
     assert!((5..12).contains(&count(&paged, "/Type /Page ")));
 }
 
-/// A dark app must not change an export, not even when the theme changes halfway.
+/// Whether a page that nobody pinned to a theme is shown dark.
+async fn is_dark(window: &tauri::WebviewWindow) -> bool {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let tx = std::sync::Mutex::new(Some(tx));
+    window.eval_with_callback("matchMedia('(prefers-color-scheme:dark)').matches", move |v| drop(tx.lock().unwrap().take().map(|tx| tx.send(v)))).unwrap();
+    rx.await.unwrap_or_default() == "true"
+}
+
+/// A dark app must not change an export, not even when the theme changes halfway, and an export must not change the app.
 async fn themes(app: &AppHandle) {
     let html = "<style>body{background:#0f0}@media (prefers-color-scheme:dark){body{background:#f00}}</style>
         <script>matchMedia('(prefers-color-scheme:dark)').onchange=()=>{document.body.style.background='#00f'}</script>";
     let url = app.state::<Previews>().set("plain", String::new(), None).unwrap();
     let plain = tauri::WebviewWindowBuilder::new(app, "plain", tauri::WebviewUrl::CustomProtocol(url.parse().unwrap())).visible(false).build().unwrap();
     app.set_theme(Some(tauri::Theme::Dark));
-    let mut ordinary = String::new();
+    let mut dark = false;
     for _ in 0..50 {
         tokio::time::sleep(Duration::from_millis(200)).await;
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let tx = std::sync::Mutex::new(Some(tx));
-        plain.eval_with_callback("matchMedia('(prefers-color-scheme:dark)').matches", move |v| drop(tx.lock().unwrap().take().map(|tx| tx.send(v)))).unwrap();
-        ordinary = rx.await.unwrap_or_default();
-        if ordinary == "true" { break }
+        dark = is_dark(&plain).await;
+        if dark { break }
     }
-    assert_eq!(ordinary, "true", "an ordinary window follows the theme");
-    html_render::destroy(&plain);
+    assert!(dark, "an ordinary window follows the theme");
     assert_eq!(image(app, page(html, 60.0, 40.0), 1.0).await.at(30, 20), GREEN);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(is_dark(&plain).await, "an export leaves the theme of the app alone");
+    html_render::destroy(&plain);
     let (task, html) = (app.clone(), html.to_owned());
     let mut render = tauri::async_runtime::spawn(async move { image(&task, page(&html, 60.0, 40.0), 1.0).await });
     let mut dark = false;

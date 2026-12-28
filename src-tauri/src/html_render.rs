@@ -151,12 +151,16 @@ pub fn new_window(app: &AppHandle, label: &str, width: f64, height: f64) -> Repl
     let blank = "about:blank".parse().map_err(|_| "Bad address")?;
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::External(blank))
         .title("").visible(false).focused(false).focusable(false).decorations(false).skip_taskbar(true).shadow(false)
-        .inner_size(width, height).theme(Some(tauri::Theme::Light))
+        .inner_size(width, height)
         .incognito(true).devtools(false).disable_drag_drop_handler()
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false)
         .on_permission_request(|_, _| PermissionResponse::Deny);
+    // Exports look the same in every theme. On macOS this would change the theme of the whole app,
+    // so `load` does it for the view alone.
+    #[cfg(not(target_os = "macos"))]
+    let window = window.theme(Some(tauri::Theme::Light));
     // Elsewhere every window gets the app's menu bar, which would take up part of the page.
     #[cfg(not(target_os = "macos"))]
     let window = window.menu(tauri::menu::Menu::new(app).map_err(|e| e.to_string())?);
@@ -385,8 +389,8 @@ mod platform {
             if preferences.respondsToSelector(sel!(setShouldPrintBackgrounds:)) {
                 preferences.setShouldPrintBackgrounds(true);
             }
-            // Exports look the same in every theme. The window's own theme is not enough,
-            // because changing the app's theme replaces it.
+            // Exports look the same in every theme. Only the view is set, because the theme of a
+            // window is that of the whole app here.
             view.setAppearance(NSAppearance::appearanceNamed(NSAppearanceNameAqua).as_deref());
             let ivars = Ivars { url: url.clone(), started: Cell::new(false), loaded: tx, printed: RefCell::default() };
             let guard: Retained<Guard> = msg_send![super(Guard::alloc(main).set_ivars(ivars)), init];
