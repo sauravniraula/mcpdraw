@@ -39,6 +39,8 @@ async function expectSame(app: Harness, source: string, missing: string[] = [], 
   return made
 }
 
+/** As large as pictures are compared. WebKit draws masks, and clips of several parts, at the size of the picture and enlarges them, which blurs their edges. */
+const LARGE = 'width="600" height="600" viewBox="0 0 200 200"'
 const SAME: [name: string, source: string, missing?: string[]][] = [
   ['every path command', svg('<path fill="#d93a34" d="M20 20h60v30H50V80L20 60z m100 0 c20-20 40 20 60 0 s10 60-20 50 q-20 30-40 0 t-10-40z"/><path fill="none" stroke="#2f5bea" stroke-width="5" d="M20 120a30 20 30 1 1 50 20A25 25 0 0 0 100 170a40 15 0 0160-20.5M100 100l10-10-20-5"/>')],
   ['basic shapes', svg('<rect x="10" y="10" width="60" height="40" fill="teal"/><rect x="80" y="10" width="60" height="40" rx="12" fill="gold" stroke="navy" stroke-width="4"/><rect x="150" y="10" width="40" height="60" rx="20" ry="8" fill="tomato"/><rect x="10" y="70" width="50" height="40" fill="#fff" stroke="#000" stroke-width="8"/><circle cx="100" cy="95" r="25" fill="none" stroke="green" stroke-width="6"/><ellipse cx="160" cy="110" rx="30" ry="15" fill="purple"/><line x1="10" y1="140" x2="90" y2="180" stroke="#000" stroke-width="10"/><polyline points="100,190 120,140 140,190" fill="none" stroke="red" stroke-width="6"/><polygon points="150,190 170,140 190,190 150,190" fill="blue"/>')],
@@ -51,6 +53,10 @@ const SAME: [name: string, source: string, missing?: string[]][] = [
   ['style sheets', svg('<style>/* a { } */ @import url(https://example.com/x.css); .a, #b > rect { fill: #d93a34 } g .c{fill:#1e9e62;stroke:#000;stroke-width:4;stroke-linejoin:round} rect { fill: gold } .a.big { fill: navy }</style><rect class="a" x="10" y="10" width="40" height="40"/><g id="b"><rect x="60" y="10" width="40" height="40"/><g><rect x="110" y="10" width="40" height="40"/></g></g><g><rect class="c" x="10" y="70" width="40" height="40"/><rect class="big a" x="60" y="70" width="40" height="40"/><rect class="a" style="fill: teal !important" x="110" y="70" width="40" height="40"/></g>')],
   ['linear gradients', svg('<defs><linearGradient id="a"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient><linearGradient id="b" href="#a" x1="0" y1="0" x2="1" y2="1"/><linearGradient id="c" gradientUnits="userSpaceOnUse" x1="40" y1="120" x2="60" y2="150"><stop offset="20%" stop-color="gold"/><stop offset=".5" stop-color="green" stop-opacity=".5"/><stop offset="1" stop-color="#000"/></linearGradient><linearGradient id="d" gradientUnits="userSpaceOnUse" x2="100" gradientTransform="translate(100 100) rotate(70) skewX(30)"><stop offset="0"/><stop offset="1" stop-color="cyan"/></linearGradient></defs><rect x="10" y="10" width="80" height="30" fill="url(#a)"/><rect x="100" y="10" width="90" height="50" fill="url(#b)"/><path d="M10 100h80v80h-80z" fill="url(#c)"/><rect x="110" y="90" width="60" height="70" transform="rotate(20 140 120)" fill="url(#d)"/>')],
   ['radial gradients', svg('<defs><radialGradient id="a"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="blue"/></radialGradient><radialGradient id="b" gradientUnits="userSpaceOnUse" cx="150" cy="50" r="70"><stop offset="0" stop-color="gold"/><stop offset="1" stop-color="red"/></radialGradient><radialGradient id="c" r=".3"><stop offset="0" stop-color="gold"/><stop offset="1" stop-color="red"/></radialGradient></defs><rect x="10" y="10" width="80" height="50" fill="url(#a)"/><circle cx="150" cy="50" r="40" fill="url(#b)"/><path d="M20 110h160v70h-160z" fill="url(#c)"/>')],
+  ['radial gradients anywhere', svg('<defs><radialGradient id="a" cx=".1" cy=".2" r=".9"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="blue"/></radialGradient><radialGradient id="b" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(150 70) rotate(-25) scale(70 25)"><stop offset=".2" stop-color="gold"/><stop offset="1" stop-color="red" stop-opacity=".2"/></radialGradient></defs><rect x="10" y="10" width="80" height="50" fill="url(#a)"/><path d="M100 20h90v80h-90z" fill="url(#b)"/><ellipse cx="60" cy="140" rx="45" ry="20" transform="rotate(30 60 140) skewX(20)" fill="url(#a)"/><rect x="120" y="120" width="60" height="50" transform="rotate(40 150 145)" fill="url(#a)"/>')],
+  ['clips of any outline', svg('<defs><clipPath id="a"><circle cx="50" cy="50" r="30"/><rect x="60" y="60" width="40" height="30" transform="rotate(10)"/></clipPath><clipPath id="b" clipPathUnits="objectBoundingBox"><path d="M.5 0L1 1H0z"/></clipPath><clipPath id="c"><path clip-rule="evenodd" d="M110 110h80v80h-80zM130 130h40v40h-40z"/></clipPath><clipPath id="d" clip-path="url(#a)"><rect y="50" width="200" height="99"/></clipPath></defs><g clip-path="url(#a)"><rect width="100" height="100" fill="gold"/><path d="M0 0L100 100" stroke="navy" stroke-width="20"/></g><rect x="110" y="10" width="80" height="60" fill="green" clip-path="url(#b)"/><g clip-path="url(#c)"><circle cx="150" cy="150" r="45" fill="tomato" stroke="#000" stroke-width="10"/></g><g transform="translate(0 100)" clip-path="url(#d)"><rect width="100" height="100" fill="purple"/></g>', LARGE)],
+  ['masks', svg('<defs><mask id="a"><rect width="100" height="100" fill="white"/><circle cx="50" cy="50" r="20" fill="black"/></mask><mask id="b" style="mask-type:alpha" maskUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"><g><path d="M110 10h80l-40 80z" fill="#123456"/></g></mask><mask id="c"><rect x="10" y="110" width="80" height="80" rx="20" fill="#808080"/></mask></defs><g mask="url(#a)"><rect x="10" y="10" width="80" height="80" fill="teal"/></g><rect x="100" width="100" height="100" fill="crimson" mask="url(#b)"/><rect y="100" width="100" height="100" fill="navy" mask="url(#c)"/>', LARGE)],
+  ['blurs and shadows', svg('<defs><filter id="a" color-interpolation-filters="sRGB" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter><filter id="b" color-interpolation-filters="sRGB" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="6" dy="10" stdDeviation="4" flood-color="navy" flood-opacity=".6"/></filter><filter id="c" color-interpolation-filters="sRGB" x="-50%" y="-50%" width="200%" height="200%"><feColorMatrix in="SourceAlpha" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hard"/><feOffset dx="8" dy="8"/><feGaussianBlur stdDeviation="5"/><feComposite in2="hard" operator="arithmetic" k2="-1" k3="1"/><feColorMatrix values="0 0 0 0 0.4 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0"/><feBlend in2="SourceGraphic"/></filter><filter id="d" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="7" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><rect x="25" y="25" width="50" height="50" fill="crimson" filter="url(#a)"/><circle cx="145" cy="45" r="25" fill="gold" filter="url(#b)"/><rect x="20" y="120" width="60" height="60" fill="gold" filter="url(#c)"/><path d="M130 130h40l-20 40z" fill="#2f5bea" filter="url(#d)"/>')],
   ['units and a view box in the middle', svg('<rect x="25%" y="10mm" width="50%" height="0.5in" fill="red"/><circle cx="50%" cy="150" r="10%"/>')],
   ['a wide picture in a square one', svg('<rect width="40" height="20" fill="red"/><circle cx="20" cy="10" r="8"/>', 'width="200" height="200" viewBox="0 0 40 20"')]
 ]
@@ -102,7 +108,7 @@ test('markup copied out of a page works, other text stays text, and files stay i
 
 test('names what could not be converted', async ({ app, page }) => {
   await app.newCanvas()
-  await app.paste({ text: svg('<defs><filter id="f"><feGaussianBlur stdDeviation="4"/></filter><pattern id="p" width="9" height="9"/><path id="l" d="M0 50h100"/><mask id="m"/></defs><rect width="50" height="50" filter="url(#f)"/><circle r="20" cx="30" cy="30" fill="url(#p)"/><text><textPath href="#l">Along</textPath></text>') })
+  await app.paste({ text: svg('<defs><filter id="f"><feTurbulence/></filter><pattern id="p" width="9" height="9"/><path id="l" d="M0 50h100"/><mask id="m"/></defs><rect width="50" height="50" filter="url(#f)"/><circle r="20" cx="30" cy="30" fill="url(#p)"/><text><textPath href="#l">Along</textPath></text>') })
   await expect(toast(page)).toHaveText(/^Could not convert all of this SVG: filters, patterns and text on a path\.$/)
   await count(page, 1)
   await app.paste({ text: svg('<text y="20">Only words</text>') })
@@ -110,7 +116,7 @@ test('names what could not be converted', async ({ app, page }) => {
   await app.paste({ text: svg('') })
   await expect(toast(page)).toHaveText(/This SVG has nothing in it to show/)
   await count(page, 1)
-  const { not_converted } = await app.call('add_svg', { svg: svg('<style>rect:hover{fill:red} @media print{rect{fill:red}}</style><script>1</script><g opacity=".5"><rect width="90" height="90"/><rect width="50" height="50" fill="red"/></g><image href="data:," width="9" height="9"/><foreignObject/><path d="M0 0L200 200" stroke="#000" marker-end="url(#x)" stroke-dasharray="7 1 3"/><rect x="150" width="100" height="20"><animate/></rect><g mask="url(#m)"><circle r="40" cx="50" cy="50" clip-path="url(#c)"/></g><clipPath id="c"><circle r="9"/></clipPath><path d="M0 0h50q"/>') })
+  const { not_converted } = await app.call('add_svg', { svg: svg('<style>rect:hover{fill:red} @media print{rect{fill:red}}</style><script>1</script><g opacity=".5"><rect width="90" height="90"/><rect width="50" height="50" fill="red"/></g><image href="data:," width="9" height="9"/><foreignObject/><path d="M0 0L200 200" stroke="#000" marker-end="url(#x)" stroke-dasharray="7 1 3"/><rect x="150" width="100" height="20"><animate/></rect><g mask="url(#m)"><circle r="40" cx="50" cy="50" clip-path="url(#c)"/></g><clipPath id="c"><text>a</text></clipPath><mask id="m"><image href="data:,"/></mask><path d="M0 0h50q"/>') })
   expect(not_converted.sort()).toEqual(['animations', 'clipping', 'damaged path data', 'embedded HTML', 'exact dash lengths', 'markers', 'masks', 'pictures', 'scripts', 'some CSS rules', 'transparency across overlapping shapes'])
 })
 
@@ -229,4 +235,42 @@ test('ends and corners can be chosen, copied, exported and set by AI apps', asyn
   await expect(page.locator(`[data-element="${created[0].id}"] line`)).toHaveAttribute('stroke-linecap', 'butt')
   await expect(app.call('update_elements', { updates: [{ ids: ['p'], cap: 'pointy' }] })).rejects.toThrow('cap must be one of butt, round, square')
   await expect(app.call('create_elements', { elements: [{ type: 'ellipse', join: 'round' }] })).rejects.toThrow('join does not apply to type ellipse')
+})
+
+test('AI apps can keep what is one thing in one folder', async ({ app }) => {
+  await app.openBoard([rect('a', 0, 0), rect('b', 60, 0, { groupId: 'old' })], [{ id: 'old', name: 'Old' }])
+  const icon = svg('<g id="Mark"><path id="Sail" d="M20 180L100 20v160z"/><path d="M110 180h70l-70-90z"/></g><circle id="Sun" cx="170" cy="30" r="20"/>')
+  const { created, folders } = await app.call('create_elements', { elements: [
+    { type: 'rectangle', name: 'Tile', folder: 'Icon 96', x: 200, y: 0, width: 96, height: 96 }, { type: 'rectangle', name: 'Tile', folder: 'Icon 48', x: 320, y: 0, width: 48, height: 48 },
+    { type: 'text', name: 'Label', folder: 'Icon 96', x: 200, y: 110, text: 'Large' }, { type: 'rectangle', x: 400, y: 0 }, { type: 'ellipse', folder: 'old', x: 60, y: 60 }] })
+  expect(folders.map((f: Any) => f.name)).toEqual(['Icon 96', 'Icon 48'])
+  const large = folders[0].id, got = await app.call('add_svg', { svg: icon, folder: large, x: 212, y: 12, width: 72, name: 'Artwork' })
+  expect(got).toMatchObject({ in_folder: large, count: 3 })
+  const { elements, groups } = await app.saveAs(), inside = (id: string): string[] => { const g = groups.find((x: Any) => x.id === id); return g ? [...inside(g.parentId), g.name] : [] }
+  expect(elements.filter((e: Any) => inside(e.groupId)[0] === 'Icon 96').map((e: Any) => [e.name, ...inside(e.groupId)])).toEqual([
+    ['Tile', 'Icon 96'], ['Label', 'Icon 96'], ['Sail', 'Icon 96', 'Artwork', 'Mark'], [undefined, 'Icon 96', 'Artwork', 'Mark'], ['Sun', 'Icon 96', 'Artwork']])
+  expect(elements.find((e: Any) => e.id === created[3].id).groupId).toBeUndefined()
+  expect(elements.find((e: Any) => e.id === created[4].id).groupId).toBe('old')
+
+  // A frame with layout in a folder has its children with it, and the folder is one undo step with the rest.
+  const card = await app.call('create_elements', { elements: [{ type: 'frame', ref: 'f', folder: 'Card', x: 600, y: 0, layout: {} }, { type: 'text', in_frame: 'f', text: 'Hi' }, { type: 'rectangle', folder: 'Card', x: 600, y: 200 }] })
+  const all = (await app.saveAs()).elements.filter((e: Any) => card.created.some((c: Any) => c.id === e.id))
+  expect(all.map((e: Any) => e.groupId)).toEqual([0, 1, 2].map(() => card.folders[0].id))
+  await app.call('undo_redo', { action: 'undo' })
+  expect((await app.saveAs()).groups.map((g: Any) => g.name).sort()).toEqual(['Artwork', 'Icon 48', 'Icon 96', 'Mark', 'Old'])
+  for (const [args, error] of [[{ folder: ' ' }, 'folder must not be empty'], [{ folder: '0123456789ab' }, 'no folder with the id']] as const) await expect(app.call('create_elements', { elements: [{ type: 'rectangle', ...args }] })).rejects.toThrow(error)
+  await expect(app.call('add_svg', { svg: icon, folder: 'nope' })).rejects.toThrow('no folder with the id')
+})
+
+test('AI apps can place a radial gradient', async ({ app, page }) => {
+  await app.openBoard([])
+  const oval = { x: 0, y: 1, radius_x: 0.75, radius_y: 0.25, angle: 30 }, stops = [{ at: 0, color: '#ffffff' }, { at: 1, color: '#2f5bea' }]
+  const { created: [{ id }] } = await app.call('create_elements', { elements: [{ type: 'rectangle', width: 200, height: 100, gradient: { type: 'radial', stops, oval } }] })
+  await expect(page.locator(`[data-element="${id}"] radialGradient`)).toHaveAttribute('gradientTransform', 'matrix(129.9038 37.5 -25 21.6506 0 100)')
+  const read = async () => (await app.call('read_elements', { ids: [id], detail: 'full' })).elements[0].gradient
+  expect(await read()).toMatchObject({ type: 'radial', stops, oval })
+  // What was read can be written back.
+  await app.call('update_elements', { updates: [{ ids: [id], gradient: await read() }] })
+  expect((await app.saveAs()).elements[0].gradient.oval).toEqual({ x: 0, y: 1, rx: 0.75, ry: 0.25, angle: 30 })
+  await expect(app.call('update_elements', { updates: [{ ids: [id], gradient: { stops, oval } }] })).rejects.toThrow('oval needs type "radial"')
 })

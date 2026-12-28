@@ -118,7 +118,7 @@ function insertFrame(els: El[], groups: Group[], f: FrameEl): El[] {
   // Landing between two members of a folder makes the frame part of that folder.
   const path = groupPaths(groups), above = path(els[at].groupId), below = path(els[at - 1]?.groupId)
   const groupId = above.findLast((id) => below.includes(id))
-  return [...els.slice(0, at), groupId ? { ...f, groupId } : f, ...els.slice(at)]
+  return [...els.slice(0, at), groupId && !f.groupId ? { ...f, groupId } : f, ...els.slice(at)]
 }
 
 /** Folders whose members are all in the set. Locked members cannot be selected with the rest, so they do not count against it. */
@@ -467,10 +467,12 @@ export function createBoard(text: string) {
   /** Files over the limit cannot be opened again, so a board never grows past it. */
   const hasRoom = (n: number) => Object.values(get().others).reduce((sum, c) => sum + c.elements.length, get().elements.length) + n <= MAX_ELEMENTS
 
-  function add(items: El[], opts: { select?: boolean } = {}) {
+  /** `folders` are new ones that the elements are in. */
+  function add(items: El[], opts: { select?: boolean; folders?: Group[] } = {}) {
     if (!items.length || !hasRoom(items.length)) return
+    const groups = opts.folders?.length ? [...get().groups, ...opts.folders] : get().groups
     // A frame that was given a place in another one goes after its other children, and not beneath what happens to be there.
-    commit((els) => items.reduce<El[]>((next, e) => (e.type === 'frame' && !e.frameId ? insertFrame(next, get().groups, e) : [...next, e]), els))
+    commitLayers(items.reduce<El[]>((next, e) => (e.type === 'frame' && !e.frameId ? insertFrame(next, groups, e) : [...next, e]), get().elements), groups)
     if (opts.select !== false) select(items.map((e) => e.id))
   }
 

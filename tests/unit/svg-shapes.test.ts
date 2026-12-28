@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createBoard } from '../../src/renderer/src/canvas/board'
 import { combine, ringArea } from '../../src/renderer/src/canvas/boolean'
+import { combineSelected } from '../../src/renderer/src/canvas/combine'
 import { flatten, pathSegs } from '../../src/renderer/src/canvas/curves'
 import { bounds, boxFromPoints, fitPath, inkReach, lineWith, strokeReach } from '../../src/renderer/src/canvas/geometry'
 import { parseBoard, serializeBoard, type El, type LineEl, type PathEl, type PathPt, type ShapeEl } from '../../src/renderer/src/canvas/model'
@@ -168,6 +169,23 @@ describe('transforms', () => {
   })
 })
 
+describe('radial gradients with a place', () => {
+  const oval = { x: 0.2, y: 0.9, rx: 0.5, ry: 0.25, angle: 30 }, stops = [{ at: 0, color: '#ffffff' }, { at: 1, color: '#000000' }]
+  const box = (more: object) => ({ ...base, strokeWidth: 0, type: 'shape', shape: 'triangle', w: 40, h: 40, fill: '#ffffff', radius: 0, text: '', gradient: { type: 'radial', angle: 180, stops, oval }, ...more })
+  it('are read from files, where damaged ones fill the box', () => {
+    const read = (gradient: object) => (parseBoard(file(box({ gradient }))).elements[0] as ShapeEl).gradient
+    expect(read({ type: 'radial', angle: 180, stops, oval })!.oval).toEqual(oval)
+    expect(read({ type: 'radial', angle: 180, stops, oval: { ...oval, rx: -5, x: 1e9 } })!.oval).toMatchObject({ rx: 1e-6, x: 1e4 })
+    for (const bad of [{ oval: { ...oval, y: '0"' } }, { oval: 7 }, { type: 'linear', oval }]) expect(read({ type: 'radial', angle: 180, stops, ...bad })).not.toHaveProperty('oval')
+  })
+  it('are mirrored with a shape that becomes a path', () => {
+    const b = createBoard(file(box({ id: 'a', flipX: true }), box({ id: 'b', x: 100, gradient: undefined })))
+    b.select(['a', 'b'])
+    combineSelected(b, 'union')
+    expect((b.get().elements[0] as PathEl).gradient!.oval).toEqual({ ...oval, x: 0.8, angle: -30 })
+  })
+})
+
 describe('converted shapes', () => {
   it('stay rectangles and ellipses where a board draws them the same', () => {
     expect(only<ShapeEl>('<rect x="10" y="20" width="30" height="40" rx="5" fill="red"/>')).toMatchObject({ type: 'shape', shape: 'rect', x: 10, y: 20, w: 30, h: 40, radius: 5, fill: '#ff0000', strokeWidth: 0 })
@@ -208,19 +226,69 @@ describe('converted shapes', () => {
     const many = Array.from({ length: 40 }, (_, i) => `<stop offset="${i / 39}" stop-color="${i % 2 ? 'red' : 'blue'}"/>`).join(''), cut = convert(`${g('', many)}<rect width="50" height="20" fill="url(#g)"/>`)
     expect((cut.elements[0] as ShapeEl).gradient!.stops).toHaveLength(16)
     expect(cut.missing).toEqual(['gradients with more than 16 colors'])
-    expect(convert(`<radialGradient id="g" cx="0"><stop offset="0"/><stop offset="1" stop-color="red"/></radialGradient><rect width="50" height="20" fill="url(#g)"/>`).missing).toEqual(['radial gradients away from the middle'])
+    const radial = (more: string, on = '<rect width="50" height="20" fill="url(#g)"/>') => convert(`<radialGradient id="g" ${more}><stop offset="0"/><stop offset="1" stop-color="red"/></radialGradient>${on}`), oval = (more: string, on?: string) => { const { elements: [e], missing } = radial(more, on); expect(missing).toEqual([]); return (e as ShapeEl).gradient!.oval }
+    expect(oval('')).toBeUndefined()
+    expect(oval('cx="0"')).toEqual({ x: 0, y: 0.5, rx: 0.5, ry: 0.5, angle: 0 })
+    expect(oval('gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(50 20) scale(25 10)"')).toEqual({ x: 1, y: 1, rx: 0.5, ry: 0.5, angle: 0 })
+    expect(oval('gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(10 10) rotate(30) scale(20 5)"', '<rect width="40" height="40" fill="url(#g)"/>')).toEqual({ x: 0.25, y: 0.25, rx: 0.5, ry: 0.125, angle: 30 })
+    expect(radial('fx=".9"').missing).toEqual(['radial gradients with a focus'])
   })
-  it('ignore a clip that cuts nothing, leave out what is outside, and name a real cut', () => {
+  it('ignore a clip that cuts nothing, leave out what is outside, and get a mask for a real cut', () => {
     const clip = '<clipPath id="c"><rect width="24" height="24" fill="white"/></clipPath>'
     expect(convert(`${clip}<g clip-path="url(#c)"><path d="M2 2h20v20z"/></g>`).missing).toEqual([])
     expect(convert(`${clip}<g clip-path="url(#c)"><path d="M2 2h20v20z"/><path d="M40 40h20v20z"/></g>`)).toMatchObject({ elements: { length: 1 }, missing: [] })
-    expect(convert(`${clip}<g clip-path="url(#c)"><path d="M2 2h50v50z"/></g>`).missing).toEqual(['clipping'])
-    expect(convert('<path d="M2 2h500v50z"/>').missing).toEqual(['clipping'])
+    const cut = convert(`${clip}<g clip-path="url(#c)"><path d="M2 2h50v50z"/><path d="M40 40h20v20z"/></g>`)
+    expect(cut).toMatchObject({ elements: [{ mask: true, w: 24, h: 24, groupId: cut.groups[0].id }, { w: 50, groupId: cut.groups[0].id }], groups: [{ name: 'Mask group' }], missing: [] })
+    expect(convert('<path d="M2 2h500v50z"/>')).toMatchObject({ elements: [{ mask: true, w: 100, h: 100 }, { w: 500 }], missing: [] })
+    // Nothing is left, so there is no lonely mask either.
+    expect(convert('<clipPath id="a"/><clipPath id="b"><circle r="5"/></clipPath><g clip-path="url(#b)"><g clip-path="url(#a)"><rect width="9" height="9"/></g><rect x="50" width="9" height="9"/></g>')).toEqual({ elements: [], groups: [], missing: [] })
+  })
+  it('get a mask for masks of one brightness, and name softer ones', () => {
+    const mask = (inside: string, more = '') => convert(`<mask id="m" ${more}>${inside}</mask><g mask="url(#m)"><rect width="100" height="100" fill="red"/></g>`), W = '<rect width="60" height="60" fill="white"/>'
+    expect(mask(W)).toMatchObject({ elements: [{ mask: true, w: 60 }, { w: 100, opacity: 1 }], missing: [] })
+    // Black hides again, and grey fades. By opacity alone, any color shows everything.
+    expect((mask(`${W}<circle cx="30" cy="30" r="10" fill="black"/>`).elements[0] as PathEl).subpaths).toHaveLength(1)
+    expect(mask('<rect width="60" height="60" fill="#808080"/>').elements[1].opacity).toBeCloseTo(0.5, 1)
+    expect(mask('<rect width="60" height="60" fill="#808080"/>', 'style="mask-type:alpha"').elements[1].opacity).toBe(1)
+    expect(mask('<linearGradient id="g"><stop stop-color="white"/><stop offset="1"/></linearGradient><rect width="60" height="60" fill="url(#g)"/>')).toMatchObject({ elements: { length: 2 }, missing: ['soft masks'] })
+    expect(mask('<text>a</text>')).toMatchObject({ elements: { length: 1 }, missing: ['masks'] })
+    // One mask inside another, and a clip around both that has nothing left to do.
+    const deep = convert(`<clipPath id="c"><rect width="100" height="100"/></clipPath><mask id="a">${W}</mask><mask id="b"><circle cx="30" cy="30" r="20" fill="white"/></mask><g clip-path="url(#c)"><g mask="url(#a)"><rect x="-50" width="300" height="100"/><g mask="url(#b)"><rect x="-50" width="300" height="100"/></g></g></g>`)
+    expect(deep.missing).toEqual([])
+    expect(deep.elements.map((e) => !!e.mask)).toEqual([true, false, true, false])
+    expect(deep.groups).toHaveLength(2)
+    expect(deep.groups.find((g) => g.id === deep.elements[3].groupId)!.parentId).toBe(deep.elements[0].groupId)
+  })
+  it('get the blurs and shadows of filters, however those are written', () => {
+    const effects = (steps: string, more = '') => { const got = convert(`<filter id="f" color-interpolation-filters="sRGB">${steps}</filter><rect x="20" y="20" width="40" height="40" fill="red" filter="url(#f)" ${more}/>`); return got.missing.length ? got.missing : got.elements.at(-1)!.effects }
+    const shadow = { type: 'drop-shadow', x: 2, y: 4, blur: 6, spread: 0, color: '#0000ff', opacity: 0.5 }
+    expect(effects('<feFlood flood-opacity="0" result="back"/><feBlend in="SourceGraphic" in2="back" result="shape"/><feGaussianBlur stdDeviation="3"/>')).toEqual([{ type: 'layer-blur', blur: 6 }])
+    expect(effects('<feDropShadow dx="2" dy="4" stdDeviation="3" flood-color="blue" flood-opacity=".5"/>')).toEqual([shadow])
+    expect(effects('<feGaussianBlur in="SourceAlpha" stdDeviation="3"/><feOffset dx="2" dy="4" result="o"/><feFlood flood-color="blue" flood-opacity=".5"/><feComposite in2="o" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>')).toEqual([shadow])
+    const hard = '<feColorMatrix in="SourceAlpha" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hard"/>', blue = '<feColorMatrix values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0.5 0"/>'
+    const drop = `<feFlood flood-opacity="0" result="back"/>${hard}<feOffset dx="2" dy="4"/><feGaussianBlur stdDeviation="3"/><feComposite in2="hard" operator="out"/>${blue}<feBlend in2="back" result="d"/><feBlend in="SourceGraphic" in2="d" result="shape"/>`
+    expect(effects(drop)).toEqual([shadow])
+    expect(effects(`${drop}${hard}<feMorphology radius="5" operator="erode" in="SourceAlpha"/><feOffset dy="-4"/><feGaussianBlur stdDeviation="2"/><feComposite in2="hard" operator="arithmetic" k2="-1" k3="1"/>${blue}<feBlend in2="shape"/>`)).toEqual([shadow, { ...shadow, type: 'inner-shadow', x: 0, y: -4, blur: 4, spread: 5 }])
+    // A glow in the color of the drawing.
+    expect(effects('<feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>')).toEqual([{ type: 'drop-shadow', x: 0, y: 0, blur: 8, spread: 0, color: '#ff0000', opacity: 1 }])
+    // Lengths and directions follow the drawing.
+    expect(effects('<feDropShadow dx="2" dy="0" stdDeviation="3" flood-color="blue" flood-opacity=".5"/>', 'transform="rotate(90) scale(2) translate(-20 -60)"')).toEqual([{ ...shadow, x: 0, y: 4, blur: 12 }])
+    for (const odd of ['<feTurbulence/>', '<feColorMatrix type="hueRotate" values="90"/>', '<feOffset dx="5"/>', '<feGaussianBlur in="SourceAlpha" stdDeviation="3"/>', '<feBlend mode="multiply" in="SourceGraphic"/>']) expect(effects(odd), odd).toEqual(['filters'])
+    const css = (filter: string) => { const got = convert(`<rect width="40" height="40" style="filter:${filter}"/>`); return got.missing.length ? got.missing : got.elements.at(-1)!.effects }
+    expect(css('blur(3px)')).toEqual([{ type: 'layer-blur', blur: 6 }])
+    expect(css('drop-shadow(2px 4px 3px #0000ff)')).toEqual([{ ...shadow, opacity: 1 }])
+    expect(css('drop-shadow(red 1px 1px)')).toMatchObject([{ color: '#ff0000', x: 1, blur: 0 }])
+    expect(css('sepia(1)')).toEqual(['filters'])
+  })
+  it('keep the names and the groups that someone gave them', () => {
+    const { elements, groups } = convert('<g id="Layer_1"><g id="Icon_tile"><rect id="Tile" width="40" height="40"/><g id="g12"><circle id="path7" cx="50" cy="50" r="5"/><path d="M1 1h9v9z"><title>Tick</title></path></g></g><g id="Dot"><circle cx="50" cy="50" r="4"/></g></g>')
+    expect(groups).toEqual([{ id: elements[0].groupId, name: 'Icon tile' }])
+    expect(elements.map((e) => [e.name, e.groupId === groups[0].id])).toEqual([['Tile', true], [undefined, true], ['Tick', true], ['Dot', false]])
   })
   it('stay within what a board can hold', () => {
     const zigzag = (n: number) => Array.from({ length: n }, (_, i) => `${i % 100} ${i % 7}`).join('L')
-    expect(convert(`<path d="M${zigzag(6000)}" fill="none" stroke="red"/>`)).toEqual({ elements: [], missing: ['paths with too many points'] })
-    expect(convert(`<path d="${'M1 1h1v1z'.repeat(2500)}"/>`)).toEqual({ elements: [], missing: ['paths with too many points'] })
+    expect(convert(`<path d="M${zigzag(6000)}" fill="none" stroke="red"/>`)).toEqual({ elements: [], groups: [], missing: ['paths with too many points'] })
+    expect(convert(`<path d="${'M1 1h1v1z'.repeat(2500)}"/>`)).toEqual({ elements: [], groups: [], missing: ['paths with too many points'] })
     expect(convert('<rect x="1e300" width="1e300" height="5"/><path d="M1e20 0h5v5z"/>', 'viewBox="0 0 1e301 9"').elements).toEqual([])
     const { elements } = convert('<g stroke="red"><path d="M5 5z" stroke-linecap="round"/><path d="M0 0h50v50"/><polygon points="1 1 9 9 1 9"/><ellipse rx="30%" ry="4" cx="50" cy="50"/></g>')
     expect(elements.length).toBeGreaterThan(4)

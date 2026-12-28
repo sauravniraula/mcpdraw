@@ -5,7 +5,7 @@ import { masksOf } from '../../canvas/mask'
 import { MAX_COLORS, type BoardColor } from '../../canvas/colors'
 import { joinName, MAX_SIZE, splitName, type BoardFont, type BoardSize, type Kind } from '../../canvas/values'
 import { cropFor, pictureSize } from '../../canvas/images'
-import { groupPaths, MAX_ELEMENTS, uid, type Box, type El, type Tool } from '../../canvas/model'
+import { groupPaths, MAX_ELEMENTS, uid, type Box, type El, type Group, type Tool } from '../../canvas/model'
 import { refit } from '../../canvas/svg'
 import { boardSvg } from '../export'
 import { acting, atPage, boardOf, checkGroup, DOCUMENT, editable, elementOf, everywhere, expand, idList, IDS, known, onScreen, PAGE, pageFor, pageList, pageNamed, tracked, type OnBoard } from './context'
@@ -82,6 +82,27 @@ type Variable = BoardColor | BoardSize | BoardFont
 /** Where a board keeps each kind of variable, what a new one needs, and all it has. */
 const KINDS: Record<Kind, ['colors' | 'sizes' | 'fonts', 'light' | 'value' | 'font', string[]]> = { color: ['colors', 'light', ['light', 'dark']], size: ['sizes', 'value', ['value']], font: ['fonts', 'font', ['font']] }
 
+/** Puts new elements into the folders they were given: one on the board by its id, or a new one for each name. */
+function intoFolders(board: Board, items: El[], given: { ref?: string; in_frame?: string; folder?: string }[]): { items: El[]; made: Group[] } {
+  const { groups } = board.get(), refs = new Map(given.flatMap((f, i) => (f.ref === undefined ? [] : [[f.ref, i] as const]))), made = new Map<string, Group>()
+  const wanted = given.map((f, i) => {
+    const name = f.folder?.trim()
+    if (f.folder === undefined) return undefined
+    if (!name) throw new Error(`elements[${i}].folder must not be empty.`)
+    if (groups.some((g) => g.id === name)) { checkFolder(board, [], name); return name }
+    // An id of a folder that is gone would otherwise become the name of a new one.
+    if (/^[0-9a-f]{12}$/.test(name)) checkGroup(board, name, `elements[${i}].folder`)
+    if (!made.has(name)) made.set(name, { id: uid(), name })
+    return made.get(name)!.id
+  })
+  if (!wanted.some((id) => id)) return { items, made: [] }
+  // What is in a frame is in the folder of that frame.
+  const folderOf = (i: number, depth = 0): string | undefined => wanted[i] ?? (given[i].in_frame !== undefined && refs.has(given[i].in_frame!) && depth < 100 ? folderOf(refs.get(given[i].in_frame!)!, depth + 1) : undefined)
+  // A new folder for things in a frame that is in a folder itself goes in there.
+  for (const g of made.values()) { const around = new Set(items.filter((_, i) => wanted[i] === g.id).map((e) => e.groupId)); if (around.size === 1) g.parentId = [...around][0] }
+  return { items: items.map((e, i) => { const groupId = folderOf(i); return groupId ? { ...e, groupId } : e }), made: [...made.values()] }
+}
+
 /** Space left beside existing content when an element has no position. */
 const GAP = 40
 
@@ -120,10 +141,10 @@ export const boardCommands: Command[] = [
     }), READS),
 
   command<OnBoard & { elements: Given<NewElement>[]; snap?: Snap }>(
-    'create_elements', 'Adds up to 1000 elements in one undo step and returns their ids, sizes and positions in the same order. Later elements stack above earlier ones; frames go beneath what they surround. Only type is required, plus: text for text, points for drawing and path, from and to for line and arrow, src or path for image. Besides the shapes, path draws any outline of straight and curved pieces, and route makes a line or arrow curved or an elbow connector. Without x and y an element is placed to the right of everything else. Shapes and stickies without a height grow to fit their text; text is always measured; an image keeps its proportions if you give one dimension. Unset styling uses the board default style. A color, size or font can also be "$Name", a variable of the board, and then follows it.',
+    'create_elements', 'Adds up to 1000 elements in one undo step and returns their ids, sizes and positions in the same order. Later elements stack above earlier ones; frames go beneath what they surround. Only type is required, plus: text for text, points for drawing and path, from and to for line and arrow, src or path for image. Besides the shapes, path draws any outline of straight and curved pieces, and route makes a line or arrow curved or an elbow connector. Without x and y an element is placed to the right of everything else. Shapes and stickies without a height grow to fit their text; text is always measured; an image keeps its proportions if you give one dimension. Unset styling uses the board default style. Elements that make up one thing, such as an icon and its tile, get the same folder. A color, size or font can also be "$Name", a variable of the board, and then follows it.',
     object({
       document: DOCUMENT, page: PAGE, snap: SNAP,
-      elements: list('Elements to add, bottom to top.', object({ type: choice('Kind of element. markdown and html are live document cards.', TYPES), ref: text('A name of your choice that from and to in this call can use as the element id.', { minLength: 1 }), ...FIELDS }, ['type']))
+      elements: list('Elements to add, bottom to top.', object({ type: choice('Kind of element. markdown and html are live document cards.', TYPES), ref: text('A name of your choice that from and to in this call can use as the element id.', { minLength: 1 }), folder: text('Folder that keeps the element together with the others of one thing, so that a click selects them as one: a name of your choice, such as "Icon 96", which makes one new folder for all elements of this call that have it, or the id of a folder on the board. What is in a frame with layout goes along with that frame by itself. The reply has the ids of new folders.', { minLength: 1 }), ...FIELDS }, ['type']))
     }, ['elements']),
     async (a, scope) => {
       boardOf(a.document)
@@ -135,7 +156,8 @@ export const boardCommands: Command[] = [
       })
       const got = await Promise.all(a.elements.map((f, i) => load(f.type, f, at(i))))
       // Files take time to read, so the board is looked up again only now. Nothing below waits.
-      const near = a.elements.flatMap((f) => [f.in_frame, f.from?.element, f.to?.element]).filter((id): id is string => id !== undefined && !refs.has(id))
+      const near = a.elements.flatMap((f) => [f.in_frame, f.from?.element, f.to?.element]).filter((id): id is string => id !== undefined && !refs.has(id)), there = boardOf(a.document).board
+      near.push(...a.elements.flatMap((f) => (f.folder !== undefined && there.pageOf(f.folder) ? [f.folder] : [])))
       return atPage(a, near, (board) => {
         const { elements: old, style } = board.get(), fields = a.elements.map((f, i) => withVariables<NewElement>(board.get(), f, at(i))), total = pageList(board).reduce((n, p) => n + p.elements, 0)
         if (total + a.elements.length > MAX_ELEMENTS) throw new Error(`elements: a board can hold ${MAX_ELEMENTS} elements and this one has ${total}.`)
@@ -172,9 +194,10 @@ export const boardCommands: Command[] = [
           items = items.map((e) => (e.type === 'line' ? lineWith(e, e.aBind ? e.a : shift(e.a), e.bBind ? e.b : shift(e.b)) : { ...e, ...shift(e) }))
           snapped = s.report
         }
-        board.add(items, { select: false })
+        const folders = intoFolders(board, items, a.elements)
+        board.add(folders.items, { select: false, folders: folders.made })
         const now = new Map(board.get().elements.map((e) => [e.id, e]))
-        return { created: items.map((e, i) => ({ ...(a.elements[i].ref !== undefined ? { ref: a.elements[i].ref } : {}), ...placed(now.get(e.id)!) })), ...(snapped ? { snapped } : {}) }
+        return { created: items.map((e, i) => ({ ...(a.elements[i].ref !== undefined ? { ref: a.elements[i].ref } : {}), ...placed(now.get(e.id)!) })), ...(folders.made.length ? { folders: folders.made.map(({ id, name }) => ({ id, name })) } : {}), ...(snapped ? { snapped } : {}) }
       })
     }),
 

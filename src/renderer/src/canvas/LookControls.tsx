@@ -41,7 +41,7 @@ export function FillType({ items, change }: Props & { items: Fillable[] }) {
   return <Seg<'solid' | Gradient['type']> label="Fill type" title="Fill" value={same(items.map((e) => e.gradient?.type ?? 'solid'))} options={[['solid', 'Solid', ICONS.fill], ['linear', 'Linear gradient', ICONS.linear], ['radial', 'Radial gradient', ICONS.radial]]} onChange={(type) => change('fill-type', (e) => {
     if (!canBlend(e)) return e
     if (type === 'solid') { const s = e.gradient?.stops[0]; return s ? colored({ ...e, gradient: undefined }, 'fill', s.color, s.ref) : e }
-    return { ...e, gradient: e.gradient ? { ...e.gradient, type } : { type, angle: 180, stops: [{ at: 0, color: hexOf(e.fill), ...(e.refs?.fill ? { ref: e.refs.fill } : {}) }, { at: 1, color: hexOf(e.fill) === '#2f5bea' ? '#ead9ff' : '#2f5bea' }] } }
+    return { ...e, gradient: e.gradient ? (e.gradient.type === type ? e.gradient : { type, angle: e.gradient.angle, stops: e.gradient.stops }) : { type, angle: 180, stops: [{ at: 0, color: hexOf(e.fill), ...(e.refs?.fill ? { ref: e.refs.fill } : {}) }, { at: 1, color: hexOf(e.fill) === '#2f5bea' ? '#ead9ff' : '#2f5bea' }] } }
   })} />
 }
 /** A gradient: how it runs along the top, then a color and its place in each row. */

@@ -33,7 +33,8 @@ function carrier(e: Area): PathEl {
   if (e.type === 'path') return { ...e, radius: undefined }
   const { radius: _radius, ...path } = shapePath(e), g = path.gradient, turn = g && (e.flipX ? -g.angle : g.angle), angle = turn && (e.flipY ? 180 - turn : turn)
   // A path cannot be mirrored as a whole, so its gradient is.
-  return { ...path, x: e.x, y: e.y, w: e.w, h: e.h, ...(g && (e.flipX || e.flipY) ? { gradient: { ...g, angle: angle! % 360 } } : {}) }
+  const o = g?.oval, oval = o && { ...o, x: e.flipX ? 1 - o.x : o.x, y: e.flipY ? 1 - o.y : o.y, angle: !!e.flipX === !!e.flipY ? o.angle : -o.angle }
+  return { ...path, x: e.x, y: e.y, w: e.w, h: e.h, ...(g && (e.flipX || e.flipY) ? { gradient: { ...g, angle: angle! % 360, ...(oval ? { oval } : {}) } } : {}) }
 }
 
 /** All outlines side by side, each going the same way round, so that none cuts a hole into another. */
