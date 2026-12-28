@@ -1,5 +1,12 @@
 Openpleat is an editor for Markdown, HTML and edgeless boards, with a built-in MCP server.
 
+**New in 0.4.6**
+
+- **SVG looks right as shapes.** Clips, masks, blurs, shadows and gradients that are off the middle now come along when you paste or convert SVG, and named groups stay together in folders.
+- **AI apps keep things together.** An icon and its tile, or a logo and its label, now go into one folder, so one click selects both.
+- **Fixed:** parts of a PDF with masks or see-through gradients could be cut off in Preview and other Mac apps.
+- **Faster PDFs** of drawings with many blurs, and much smaller files.
+
 **New in 0.4.5**
 
 - **Wider Markdown preview.** It uses more of a large window, also for documents shared on the web.
