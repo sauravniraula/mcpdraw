@@ -225,6 +225,22 @@ fn shapes_keep_their_look() {
 }
 
 #[test]
+fn many_large_blurs_get_coarser_in_a_pdf() {
+    let blurs = |n: usize| {
+        let one = r##"<rect x="100" y="100" width="800" height="800" fill="#08f" filter="url(#b)"/>"##;
+        drawing(1000.0, 1000.0, &format!(r#"<filter id="b" filterUnits="userSpaceOnUse" x="0" y="0" width="1000" height="1000"><feGaussianBlur stdDeviation="20"/></filter>{}"#, one.repeat(n)))
+    };
+    let scale = |svg: &str| settings(&tree(svg), 1.0).filter_scale;
+    assert_eq!((scale(&drawing(9.0, 9.0, "<rect width=\"9\" height=\"9\"/>")), scale(&blurs(2))), (4.0, 4.0), "a few stay sharp");
+    let many = scale(&blurs(12));
+    assert!((1.5..3.0).contains(&many), "{many}");
+    assert_eq!(scale(&blurs(500)), 1.5);
+    // Those in a picture on the drawing count as well.
+    let inside = scale(&drawing(1000.0, 1000.0, &image("image/svg+xml", blurs(12).as_bytes(), 1000, 1000)));
+    assert!((inside - many).abs() < 0.01, "{inside} and {many}");
+}
+
+#[test]
 fn every_image_format_is_embedded() {
     let half = to_png(&drawing(8.0, 8.0, r##"<rect width="8" height="8" fill="#f00"/>"##), 1.0).unwrap();
     let vector = br##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="#f00"/></svg>"##;

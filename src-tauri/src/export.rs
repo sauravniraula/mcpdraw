@@ -85,6 +85,35 @@ fn page(document: &mut Document, width: f32, height: f32, draw: impl FnOnce(&mut
     drawn.ok_or_else(|| "The drawing could not be converted.".into())
 }
 
+/// Blurs and shadows become pictures in a PDF, each as large as the element it is on. This is how many pixels they may
+/// have together before all of them get coarser, and how many there are to a point at least and at most.
+const FILTER_PIXELS: f32 = 50_000_000.0;
+const FILTER_SCALE: (f32, f32) = (1.5, 4.0);
+
+/// Keeps drawings with many large blurs from taking long and making huge files. `scale` is that of the drawing on the page.
+fn settings(tree: &usvg::Tree, scale: f32) -> SvgSettings {
+    fn times(t: usvg::Transform) -> f32 {
+        (t.sx * t.sy - t.kx * t.ky).abs()
+    }
+    /// `krilla_svg` only knows how much a drawing is scaled since the last group of its own, so `since` is that.
+    fn area(group: &usvg::Group, since: f32) -> f32 {
+        let since = since * times(group.transform());
+        if !group.filters().is_empty() {
+            let b = group.layer_bounding_box();
+            return b.width() * b.height() * since;
+        }
+        let own = group.isolate() || group.opacity() != usvg::Opacity::ONE || group.mask().is_some() || group.blend_mode() != usvg::BlendMode::Normal;
+        let since = if own { 1.0 } else { since };
+        group.children().iter().map(|n| match n {
+            usvg::Node::Group(g) => area(g, since),
+            usvg::Node::Image(i) => if let usvg::ImageKind::SVG(inner) = i.kind() { area(inner.root(), since) } else { 0.0 },
+            _ => 0.0,
+        }).sum()
+    }
+    let fits = (FILTER_PIXELS / area(tree.root(), scale * scale).max(1.0)).sqrt();
+    SvgSettings { filter_scale: fits.clamp(FILTER_SCALE.0, FILTER_SCALE.1), ..Default::default() }
+}
+
 /// One page of exactly the drawing's size, or scaled down when that is more than a PDF page can be.
 pub fn to_pdf(svg: &str) -> Result<Vec<u8>, String> {
     guarded(|| {
@@ -94,7 +123,7 @@ pub fn to_pdf(svg: &str) -> Result<Vec<u8>, String> {
         let scale = POINTS.min(MAX_PAGE / w).min(MAX_PAGE / h);
         let (pw, ph) = ((w * scale).min(MAX_PAGE), (h * scale).min(MAX_PAGE));
         let mut out = document();
-        page(&mut out, pw, ph, |s| s.draw_svg(&tree, Size::from_wh(pw, ph)?, SvgSettings::default()))?;
+        page(&mut out, pw, ph, |s| s.draw_svg(&tree, Size::from_wh(pw, ph)?, settings(&tree, scale)))?;
         finish(out)
     })
 }
@@ -132,7 +161,7 @@ pub fn to_pdf_pages(svg: &str, breaks: &[f32]) -> Result<Vec<u8>, String> {
                 let mut clip = PathBuilder::new();
                 clip.push_rect(Rect::from_xywh(0.0, top * scale, w * scale, (bottom - top) * scale)?);
                 s.push_clip_path(&clip.finish()?, &FillRule::NonZero);
-                s.draw_svg(&part, Size::from_wh(w * scale, h * scale)?, SvgSettings::default())?;
+                s.draw_svg(&part, Size::from_wh(w * scale, h * scale)?, settings(&part, scale))?;
                 s.pop();
                 s.pop();
                 Some(())
