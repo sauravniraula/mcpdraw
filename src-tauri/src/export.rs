@@ -1,5 +1,6 @@
 //! Converts the app's own SVG to PDF and PNG without a browser.
 
+mod flat;
 mod fonts;
 mod images;
 mod text;
@@ -89,6 +90,8 @@ fn page(document: &mut Document, width: f32, height: f32, draw: impl FnOnce(&mut
 /// have together before all of them get coarser, and how many there are to a point at least and at most.
 const FILTER_PIXELS: f32 = 50_000_000.0;
 const FILTER_SCALE: (f32, f32) = (1.5, 4.0);
+/// How much blurs inside such a picture count. They take time, but no space in the file.
+const NESTED: f32 = 0.5;
 
 /// Keeps drawings with many large blurs from taking long and making huge files. `scale` is that of the drawing on the page.
 fn settings(tree: &usvg::Tree, scale: f32) -> SvgSettings {
@@ -96,21 +99,21 @@ fn settings(tree: &usvg::Tree, scale: f32) -> SvgSettings {
         (t.sx * t.sy - t.kx * t.ky).abs()
     }
     /// `krilla_svg` only knows how much a drawing is scaled since the last group of its own, so `since` is that.
-    fn area(group: &usvg::Group, since: f32) -> f32 {
+    /// What is inside a picture is drawn at the scale of that.
+    fn area(group: &usvg::Group, since: f32, nested: bool) -> f32 {
         let since = since * times(group.transform());
-        if !group.filters().is_empty() {
-            let b = group.layer_bounding_box();
-            return b.width() * b.height() * since;
-        }
+        let (b, picture) = (group.layer_bounding_box(), !group.filters().is_empty());
+        let this = if picture { b.width() * b.height() * since * if nested { NESTED } else { 1.0 } } else { 0.0 };
+        let nested = nested || picture;
         let own = group.isolate() || group.opacity() != usvg::Opacity::ONE || group.mask().is_some() || group.blend_mode() != usvg::BlendMode::Normal;
-        let since = if own { 1.0 } else { since };
-        group.children().iter().map(|n| match n {
-            usvg::Node::Group(g) => area(g, since),
-            usvg::Node::Image(i) => if let usvg::ImageKind::SVG(inner) = i.kind() { area(inner.root(), since) } else { 0.0 },
+        let since = if own && !nested { 1.0 } else { since };
+        this + group.children().iter().map(|n| match n {
+            usvg::Node::Group(g) => area(g, since, nested),
+            usvg::Node::Image(i) => if let usvg::ImageKind::SVG(inner) = i.kind() { area(inner.root(), since, nested) } else { 0.0 },
             _ => 0.0,
-        }).sum()
+        }).sum::<f32>()
     }
-    let fits = (FILTER_PIXELS / area(tree.root(), scale * scale).max(1.0)).sqrt();
+    let fits = (FILTER_PIXELS / area(tree.root(), scale * scale, false).max(1.0)).sqrt();
     SvgSettings { filter_scale: fits.clamp(FILTER_SCALE.0, FILTER_SCALE.1), ..Default::default() }
 }
 
@@ -118,7 +121,8 @@ fn settings(tree: &usvg::Tree, scale: f32) -> SvgSettings {
 pub fn to_pdf(svg: &str) -> Result<Vec<u8>, String> {
     guarded(|| {
         let mut fonts = Fonts::new();
-        let tree = parse(&text::prepare(svg, &mut fonts)?, &fonts)?;
+        let svg = text::prepare(svg, &mut fonts)?;
+        let tree = parse(&flat::flatten(svg, &fonts)?, &fonts)?;
         let (w, h) = (tree.size().width(), tree.size().height());
         let scale = POINTS.min(MAX_PAGE / w).min(MAX_PAGE / h);
         let (pw, ph) = ((w * scale).min(MAX_PAGE), (h * scale).min(MAX_PAGE));
@@ -135,6 +139,7 @@ pub fn to_pdf_pages(svg: &str, breaks: &[f32]) -> Result<Vec<u8>, String> {
     guarded(|| {
         let mut fonts = Fonts::new();
         let svg = text::prepare(svg, &mut fonts)?;
+        let svg = flat::flatten(svg, &fonts)?;
         let source = Source::new(&svg)?;
         let tree = parse(&source.tagged, &fonts)?;
         let (w, h) = (tree.size().width(), tree.size().height());

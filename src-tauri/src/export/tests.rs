@@ -224,6 +224,59 @@ fn shapes_keep_their_look() {
     assert_eq!((rgb(&map, 8, 50), rgb(&map, 22, 50)), ((255, 0, 0), (255, 255, 255)), "dashes");
 }
 
+/// Drawings of 400 by 400 that are black all over and need a soft mask in a PDF, which Apple's renderer scales twice.
+fn soft() -> Vec<(&'static str, String)> {
+    let black = r##"<rect width="400" height="400" fill="#000"/>"##;
+    let mask = r##"<mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="400" height="400"><rect width="400" height="400" fill="#fff"/></mask>"##;
+    let fade = r##"<linearGradient id="g"><stop stop-color="#000"/><stop offset="1" stop-color="#000" stop-opacity="0.9"/></linearGradient>"##;
+    let clip = r##"<clipPath id="i"><rect width="400" height="400"/></clipPath><clipPath id="c"><rect width="400" height="400" clip-path="url(#i)"/></clipPath>"##;
+    let masked = format!(r##"{mask}<g mask="url(#m)">{black}</g>"##);
+    let inside = image("image/svg+xml", drawing(400.0, 400.0, &masked).as_bytes(), 400, 400);
+    vec![
+        ("mask", masked),
+        ("mask on a shape", format!(r##"{mask}<g transform="translate(200 200) rotate(90)"><rect x="-200" y="-200" width="400" height="400" mask="url(#n)"/></g><mask id="n" maskUnits="userSpaceOnUse" x="-200" y="-200" width="400" height="400"><rect x="-200" y="-200" width="400" height="400" fill="#fff"/></mask>"##)),
+        ("gradient", format!(r##"{fade}<rect width="400" height="400" fill="url(#g)"/>"##)),
+        ("gradient on a turned shape", format!(r##"{fade}<g transform="translate(100 0)"><rect width="200" height="200" fill="url(#g)" transform="translate(300 0) rotate(90) scale(2)"/></g>"##)),
+        ("gradient on a line", format!(r##"{fade}<path d="M0 200L400 201" stroke="url(#g)" stroke-width="410"/>"##)),
+        ("clip path", format!(r##"{clip}<g clip-path="url(#c)">{black}</g>"##)),
+        ("picture", inside),
+        ("blended", format!(r##"{mask}<rect width="400" height="400" fill="#000"/><g mask="url(#m)" style="mix-blend-mode:multiply"><rect width="400" height="400" fill="#fff"/></g>"##)),
+    ]
+}
+
+#[test]
+fn a_pdf_has_no_soft_masks_that_a_mac_draws_wrongly() {
+    for (what, body) in soft() {
+        let svg = drawing(400.0, 400.0, &body);
+        for pdf in [to_pdf(&svg).unwrap(), to_pdf_pages(&svg, &[]).unwrap()] {
+            assert_eq!((count(&pdf, "/Type /Mask"), count(&pdf, "/Subtype /Image") > 0), (0, true), "{what}");
+        }
+    }
+    // Everything else stays as sharp as it was.
+    let plain = drawing(400.0, 400.0, r##"<linearGradient id="g"><stop stop-color="#000"/><stop offset="1" stop-color="#fff"/></linearGradient><clipPath id="c"><circle cx="9" cy="9" r="9"/></clipPath><g clip-path="url(#c)" opacity="0.5"><rect width="400" height="400" fill="url(#g)"/></g>"##);
+    assert_eq!(count(&to_pdf(&plain).unwrap(), "/Subtype /Image"), 0);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_draws_all_of_a_pdf() {
+    let dir = tempfile::tempdir().unwrap();
+    let (pdf, png) = (dir.path().join("a.pdf"), dir.path().join("a.png"));
+    for (what, body) in soft() {
+        let svg = drawing(400.0, 400.0, &format!(r##"<rect width="400" height="400" fill="#fff"/>{body}"##));
+        for (data, left, top) in [(to_pdf(&svg).unwrap(), 0.0, 0.0), (to_pdf_pages(&svg, &[]).unwrap(), (A4.0 - 300.0) / 2.0, MARGIN)] {
+            std::fs::write(&pdf, data).unwrap();
+            let out = std::process::Command::new("sips").args(["-s", "format", "png"]).arg(&pdf).arg("--out").arg(&png).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            let map = tiny_skia::Pixmap::decode_png(&std::fs::read(&png).unwrap()).unwrap();
+            for (x, y) in [(10.0, 10.0), (290.0, 10.0), (150.0, 150.0), (10.0, 290.0), (290.0, 290.0)] {
+                let (r, ..) = rgb(&map, (left + x) as u32, (top + y) as u32);
+                assert!(r < 60, "{what} at {x}, {y}: {r}");
+            }
+        }
+    }
+}
+
 #[test]
 fn many_large_blurs_get_coarser_in_a_pdf() {
     let blurs = |n: usize| {
@@ -238,6 +291,9 @@ fn many_large_blurs_get_coarser_in_a_pdf() {
     // Those in a picture on the drawing count as well.
     let inside = scale(&drawing(1000.0, 1000.0, &image("image/svg+xml", blurs(12).as_bytes(), 1000, 1000)));
     assert!((inside - many).abs() < 0.01, "{inside} and {many}");
+    // So do those in something that is one picture already, for half.
+    let nested = scale(&drawing(1000.0, 1000.0, &format!(r#"<g filter="url(#b)">{}</g>"#, blurs(20).split_once('>').unwrap().1.replace("</svg>", ""))));
+    assert!((many..3.0).contains(&nested), "{nested}");
 }
 
 #[test]
