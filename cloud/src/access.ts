@@ -5,8 +5,11 @@ import { authFor, credentials, SESSION } from './auth'
 import type { App, Env, Session } from './env'
 import { fail } from './http'
 
+/** The address that a request was sent to: the usual one, or the old one. */
+export const homeOf = (c: Context<App>): string => c.env.OLD_URL && new URL(c.req.url).origin === c.env.OLD_URL ? c.env.OLD_URL : c.env.APP_URL
+
 /** Whether a request comes from the page itself. For the WebSocket, and for everything a cookie could change. */
-export const sameOrigin = (c: Context<App>): boolean => c.req.header('origin') === c.env.APP_URL
+export const sameOrigin = (c: Context<App>): boolean => c.req.header('origin') === homeOf(c)
 
 /**
  * The session of a request without Better Auth, whose start alone takes several times the 10 ms of CPU time that a request has
@@ -28,7 +31,7 @@ async function known(c: Context<App>, bearer: boolean, refresh: boolean): Promis
 /** Lets in whoever is signed in, with the cookie of the browser or the bearer token of the desktop app, and sets `session`. */
 export const requireSession: MiddlewareHandler<App> = async (c, next) => {
   const { bearer, headers } = credentials(c.req.raw)
-  if (!bearer && c.req.method !== 'GET' && c.req.method !== 'HEAD' && !sameOrigin(c)) throw fail('forbidden', 'This request did not come from Openpleat.')
+  if (!bearer && c.req.method !== 'GET' && c.req.method !== 'HEAD' && !sameOrigin(c)) throw fail('forbidden', 'This request did not come from MCPDraw.')
   if (!bearer && !headers.has('cookie')) throw fail('signed-out', 'Sign in to continue.')
   const upgrade = c.req.header('upgrade') !== undefined, session = await known(c, bearer, !upgrade)
   if (session) { c.set('session', session); return next() }

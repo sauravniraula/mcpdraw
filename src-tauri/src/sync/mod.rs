@@ -233,7 +233,7 @@ impl Core {
     }
 
     fn account(&self, user: &User) -> String {
-        format!("{} {}", self.server.as_ref().map(|s| s.origin().ascii_serialization()).unwrap_or_default(), user.id)
+        format!("{} {}", self.server.as_ref().map(client::name_of).unwrap_or_default(), user.id)
     }
 
     // ---- How it stands
@@ -316,7 +316,7 @@ impl Core {
         self.ready.send_replace(true);
         let (Some(user), Ok(server)) = (store.saved.user.clone(), &self.server) else { return };
         match self.place.load() {
-            Ok(Some(session)) if session.user == user.id && session.server == server.origin().ascii_serialization() => {
+            Ok(Some(session)) if session.user == user.id && session.server == client::name_of(server) => {
                 store.token = Some(session.token);
             }
             Ok(_) => {
@@ -424,7 +424,7 @@ impl Core {
             }
         };
         let mut store = self.take().await;
-        let session = Session { server: server.origin().ascii_serialization(), user: me.user.id.clone(), token: token.clone() };
+        let session = Session { server: client::name_of(server), user: me.user.id.clone(), token: token.clone() };
         let kept = if stop.is_cancelled() { Err("The sign-in was cancelled.".into()) } else { self.place.save(&session) };
         if let Err(e) = kept {
             let _ = cloud.sign_out().await;
@@ -718,17 +718,17 @@ pub fn start(app: &AppHandle) {
         visible: Box::new(move || window.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))),
         data: data.clone(),
     };
-    let core = Core::new(host, client::server(), place(app, &data));
+    let core = Core::new(host, client::server(), place(&data));
     app.manage(Syncing(core.clone()));
     tauri::async_runtime::spawn(core.live());
 }
 
-fn place(app: &AppHandle, data: &Path) -> Place {
+fn place(data: &Path) -> Place {
     #[cfg(debug_assertions)]
-    if std::env::var_os("OPENPLEAT_DATA_DIR").is_some() {
+    if std::env::var_os("MCPDRAW_DATA_DIR").is_some() {
         return Place::File(data.join("session"));
     }
-    Place::Keychain { service: app.config().identifier.clone(), file: data.join("session") }
+    Place::Keychain { service: session::SERVICE, file: data.join("session") }
 }
 
 /// Tests have a trash of their own.

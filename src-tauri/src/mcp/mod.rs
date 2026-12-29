@@ -26,7 +26,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, Wry};
 type Reply<T> = Result<T, String>;
 
 /// The product name. Everything in this module that names the app uses it.
-pub const APP: &str = "Openpleat";
+pub const APP: &str = "MCPDraw";
 
 pub struct Mcp {
     hub: Arc<Hub>,

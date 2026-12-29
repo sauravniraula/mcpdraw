@@ -32,7 +32,7 @@ export class AiApp {
     const opened = await page.goto(`${this.at.authorization_endpoint}?${query}`)
     expect(opened!.headers()['content-security-policy']).toMatch(/script-src 'self'.*frame-ancestors 'none'/)
     expect(opened!.headers()['x-frame-options']).toBe('DENY')
-    await expect(page.getByRole('heading', { name: 'Allow this app to use Openpleat?' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Allow this app to use MCPDraw?' })).toBeVisible()
     await choose(page)
     const back = await answer
     await page.close()

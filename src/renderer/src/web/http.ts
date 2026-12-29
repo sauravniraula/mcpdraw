@@ -31,7 +31,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   try { res = await ask(`/api/v1${path}`, { credentials: 'same-origin', ...init }) } catch { throw new CloudFailure('unavailable', OFFLINE) }
   if (res.ok) return res
   const e = await failure(res)
-  if (e.code === 'signed-out') window.dispatchEvent(new Event('openpleat:signed-out'))
+  if (e.code === 'signed-out') window.dispatchEvent(new Event('mcpdraw:signed-out'))
   throw e
 }
 /** The connection can also break while the body arrives. */

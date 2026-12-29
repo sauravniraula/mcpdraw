@@ -1,6 +1,6 @@
-# Openpleat on the web
+# MCPDraw on the web
 
-Openpleat in the browser with accounts, workspaces for several people, live editing, and sync for the desktop app. All content is private in R2.
+MCPDraw in the browser with accounts, workspaces for several people, live editing, and sync for the desktop app. All content is private in R2.
 
 ## Decisions
 
@@ -8,7 +8,7 @@ Openpleat in the browser with accounts, workspaces for several people, live edit
 | --- | --- | --- |
 | Hosting | One Cloudflare Worker for the page, the API and the rooms | R2 is there, and the website already is on Cloudflare |
 | Content | R2, no public address, every read goes through the Worker | Asked for |
-| Address | openpleat.pages.dev: the website passes the routes of the app on to the Worker, which has no address of its own | One address without a domain. Pages cannot hold the rooms itself |
+| Address | mcpdraw.pages.dev: the website passes the routes of the app on to the Worker, which has no address of its own | One address without a domain. Pages cannot hold the rooms itself |
 | Accounts, members, list of files | D1 | R2 has no transactions, unique names or queries. Holds names and sizes, never content |
 | Accounts | Better Auth: Google, passwords as an option, organizations, device authorization, bearer | Session, linking and reset code is not something to write again. The page makes a password slow to guess, because that takes more CPU time than a request has on the free plan; the server hashes the result once more. Passwords are off unless `PASSWORDS` is `on` |
 | Live editing | Yjs in one Durable Object for each open document | Merges edits of several people. The object is the only writer of a document |
@@ -64,14 +64,14 @@ Workspaces, members and invitations use the organization routes of Better Auth.
 ## Rules
 
 - The Worker never trusts an id from a client: workspace, file and role are looked up together.
-- State-changing requests with a cookie need an `Origin` equal to `APP_URL`; so does the WebSocket. Bearer requests do not.
+- State-changing requests with a cookie need an `Origin` equal to `APP_URL`, or at the old address equal to `OLD_URL`; so does the WebSocket. Bearer requests do not.
 - Untrusted HTML only at `/preview/…`, always with `Content-Security-Policy: sandbox allow-scripts allow-popups allow-forms`. Never `allow-same-origin`.
 - A version in R2 is never overwritten: a new one is written, then D1 points at it, then the old one is deleted.
 - An address counts as proven only by a mail or by Google. Google never links itself to a password account with an unproven address, or whoever registered the address first could get in.
 - A shared link gives one document to look at, and nothing else: no names of people, workspace, folders or other files, no writing, no rendering, no room. An unknown link, one that was turned off and one of a deleted file give the same `not-found`.
 - A shared HTML or Markdown document gives only those files beside it that it names itself, or that a stylesheet or script it names does. The folder is not shared.
 - Passwords, tokens and content never reach a log. Addresses contain tokens, so requests are not logged at all.
-- The desktop app offers sync only in a build made with `OPENPLEAT_CLOUD_URL`. There is no address in the code: whoever owned a made-up one would get the sessions.
+- The desktop app offers sync only in a build made with `MCPDRAW_CLOUD_URL`. There is no address in the code: whoever owned a made-up one would get the sessions.
 - A room keeps what it receives in its own storage at once, writes R2 within 2 seconds of a pause and at least every 10, and clears its storage once R2 has it.
 
 ## Signatures between the parts

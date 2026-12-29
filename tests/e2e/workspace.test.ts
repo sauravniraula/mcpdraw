@@ -451,7 +451,7 @@ test('says why there is no library, and work goes on', async ({ app, page }) => 
   await expect(page.getByRole('alert')).toContainText('This test has no library.')
   await app.menu('new-markdown')
   await expect(page.getByRole('tab', { name: 'Untitled note' })).toBeVisible()
-  app.library = join(app.dir, 'Openpleat')
+  app.library = join(app.dir, 'MCPDraw')
   await page.getByRole('button', { name: 'Try again' }).click()
   await expect(page.getByText('Nothing here yet')).toBeVisible()
   await expect(page.getByRole('tab', { name: 'Untitled note' })).toBeVisible()

@@ -816,11 +816,11 @@ mod tests {
     }
 
     /// Uses the real trash, so it only runs when asked for, on a folder of your choice.
-    /// `OPENPLEAT_TRASH_DIR=/Volumes/scratch cargo test trashes -- --ignored`
+    /// `MCPDRAW_TRASH_DIR=/Volumes/scratch cargo test trashes -- --ignored`
     #[test]
     #[ignore]
     fn trashes_instead_of_deleting() {
-        let base = std::env::var("OPENPLEAT_TRASH_DIR").expect("set OPENPLEAT_TRASH_DIR");
+        let base = std::env::var("MCPDRAW_TRASH_DIR").expect("set MCPDRAW_TRASH_DIR");
         let root = tempfile::tempdir_in(base).unwrap();
         fs::create_dir(root.path().join("docs")).unwrap();
         fs::write(root.path().join("docs/trashed-note.md"), "keep me").unwrap();

@@ -1,4 +1,4 @@
-# Openpleat on the web
+# MCPDraw on the web
 
 One Cloudflare Worker with the page, accounts, files and live editing. How it is built is in [docs/cloud/PLAN.md](../docs/cloud/PLAN.md). All commands are run in the root of the repository.
 
@@ -22,7 +22,7 @@ Nothing leaves the computer: D1, R2, the rooms and the hubs are in `cloud/.wrang
 
 ## On Cloudflare
 
-The app is at https://openpleat.pages.dev/app. That address is the website (`website/`, on Cloudflare Pages), which passes on to this Worker what `website/public/_routes.json` lists. The Worker has no address of its own.
+The app is at https://mcpdraw.pages.dev/app. That address is the website (`website/`, on Cloudflare Pages), which passes on to this Worker what `website/public/_routes.json` lists. The Worker has no address of its own.
 
 It runs on the free plan, within its limits:
 
@@ -48,7 +48,7 @@ To set it up in another account:
    npx wrangler d1 migrations apply openpleat --remote --config cloud/wrangler.jsonc
    ```
 
-3. Google. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), create an OAuth client of the type “Web application” with the redirect URI `https://openpleat.pages.dev/api/auth/callback/google`, and publish the app under “Audience”. Before that, “Branding” needs the home page and the privacy policy, `https://openpleat.pages.dev/privacy`. Whoever changes what is stored, or for how long, changes `website/public/privacy.html` too. Until then only test users can sign in.
+3. Google. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), create an OAuth client of the type “Web application” with the redirect URI `https://mcpdraw.pages.dev/api/auth/callback/google`, and publish the app under “Audience”. Before that, “Branding” needs the home page and the privacy policy, `https://mcpdraw.pages.dev/privacy`. Whoever changes what is stored, or for how long, changes `website/public/privacy.html` too. Until then only test users can sign in.
 
 4. The Worker and its secrets. Whoever changes `AUTH_SECRET` later signs everyone out.
 
@@ -71,6 +71,7 @@ Mail needs a domain that is verified at Resend, a sender on it in `EMAIL_FROM` (
 | Name | | |
 | --- | --- | --- |
 | `APP_URL` | variable | Where people reach the app, without a slash at the end. Requests from any other origin are refused |
+| `OLD_URL` | variable | The address until 0.4.6, or nothing. Older desktop apps and AI apps that were connected there still use it, through `website/old` |
 | `AUTH_SECRET` | secret | At least 32 characters. Signs the cookies |
 | `PASSWORDS` | variable | `on` lets accounts have a password. Only with mail on a public server: without it nobody can prove an address or replace a forgotten password. `npm run dev:cloud` sets it |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | secrets | Sign-in with Google. Only with both |

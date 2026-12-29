@@ -20,8 +20,10 @@ export interface Env {
   BROWSER?: BrowserWorker
   /** The sender of mail, on a domain that is set up at Resend. Without it or `RESEND_API_KEY` the service works without mail. */
   EMAIL_FROM?: string
-  /** Where people reach the app, such as https://app.openpleat.com, without a slash at the end. */
+  /** Where people reach the app, such as https://app.example.com, without a slash at the end. */
   APP_URL: string
+  /** The address until 0.4.6. Desktop apps of that time and AI apps that were connected there go on using it. Pages lead to the new one. */
+  OLD_URL?: string
   /** "on" lets accounts have a password. Only with mail, or nobody can prove an address or get back in. */
   PASSWORDS?: string
   /** Secrets. */

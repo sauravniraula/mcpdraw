@@ -50,7 +50,7 @@ it('lets a password account in after the address is confirmed', async () => {
   const up = await signUp(email)
   expect([up.status, cookiesOf(up)]).toEqual([200, ''])
   expect(sent).toHaveLength(1)
-  expect(sent[0]).toMatchObject({ to: [email], from: 'Openpleat <hello@app.test>', subject: 'Confirm your address for Openpleat' })
+  expect(sent[0]).toMatchObject({ to: [email], from: 'MCPDraw <hello@app.test>', subject: 'Confirm your address for MCPDraw' })
 
   const early = await signIn(email)
   expect([early.status, await early.json()]).toEqual([403, expect.objectContaining({ code: 'EMAIL_NOT_VERIFIED' })])
@@ -69,7 +69,7 @@ it('does not tell on sign-up that an address is taken, but tells its owner', asy
   sent = []
   const shape = async (res: Response) => { const { token, user } = await res.json() as { token: null; user: object }; return [res.status, token, Object.keys(user).sort()] }
   const taken = await shape(await signUp(email, 'another password'))
-  expect(sent.map((m) => [m.to, m.subject])).toEqual([[[email], 'You already have an Openpleat account']])
+  expect(sent.map((m) => [m.to, m.subject])).toEqual([[[email], 'You already have an MCPDraw account']])
   expect(taken).toEqual(await shape(await signUp(newAddress())))
   expect((await signIn(email, 'another password')).status).toBe(401)
 })

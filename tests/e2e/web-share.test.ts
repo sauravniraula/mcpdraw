@@ -73,7 +73,7 @@ class Server {
 
 const test = base.extend<{ server: Server }, { site: string }>({
   site: [async ({}, use) => {
-    const dir = mkdtempSync(join(tmpdir(), 'openpleat-share-'))
+    const dir = mkdtempSync(join(tmpdir(), 'mcpdraw-share-'))
     for (;;) try {
       execFileSync(process.execPath, ['node_modules/vite/bin/vite.js', 'build', '--logLevel', 'error', '--outDir', dir], { env: { ...process.env, VITE_TARGET: 'web' }, stdio: 'pipe' })
       break
@@ -124,7 +124,7 @@ test('a board can be looked at without an account, and nothing in it changed', a
   await server.open()
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Launch.board')
   await expect(page.getByText('View only')).toBeVisible()
-  await expect(page).toHaveTitle('Launch.board – Openpleat')
+  await expect(page).toHaveTitle('Launch.board – MCPDraw')
   await expect(page.locator('[data-element="a1"]')).toContainText('First page')
   await expect(page.locator('meta[name=robots]')).toHaveAttribute('content', 'noindex')
   // None of what the app has for editing, or for people with an account.
@@ -281,7 +281,7 @@ test('a link that does not work says so, and trouble can be tried again', async 
   await server.open()
   await expect(page.getByRole('heading', { level: 1, name: 'This link does not work' })).toBeVisible()
   await expect(page.getByText('It was turned off, or the document was deleted.')).toBeVisible()
-  await expect(page).toHaveTitle('This link does not work – Openpleat')
+  await expect(page).toHaveTitle('This link does not work – MCPDraw')
   await shot(page, 'gone')
   server.broken = true
   server.doc = { name: 'Notes.md', kind: 'markdown', version: 1, text: '# Back' }

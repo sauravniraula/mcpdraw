@@ -23,7 +23,7 @@ AI app ── POST /mcp ──> Worker (token, roles) ──> Hub (Durable Objec
 
 | | |
 | --- | --- |
-| `GET /.well-known/oauth-protected-resource`, also with `/mcp` at the end | RFC 9728. `resource` is `<APP_URL>/mcp` |
+| `GET /.well-known/oauth-protected-resource`, also with `/mcp` at the end | RFC 9728. `resource` is `<APP_URL>/mcp`. At the old address, `OLD_URL`, this and the next one name that instead, because apps compare it with what they asked |
 | `GET /.well-known/oauth-authorization-server` | RFC 8414. Issuer `<APP_URL>`, authorization endpoint `<APP_URL>/connect`, also says `client_id_metadata_document_supported` and `authorization_response_iss_parameter_supported` |
 | `POST /oauth/register` | RFC 7591. Public clients only (`token_endpoint_auth_method: none`). Limited by IP address |
 | `POST /oauth/token` | `authorization_code` and `refresh_token` |
@@ -57,7 +57,7 @@ One for each person, by their id, with hibernating WebSockets. Messages are JSON
 
 A call goes to the tab that was in front last. After 120 seconds without an answer, or when the tab closes, the app is told that the command may be partly done. Results have the form of the desktop app (`src-tauri/src/mcp/hub.rs`, `content`): one `image` becomes a picture, text stays text, everything else is JSON.
 
-A page connects to the hub while the person has a grant, so everyone else costs nothing. Any tab can serve all workspaces. When an app opens a document of a workspace that is not chosen, the tab opens and the sidebar stays with the person. Another tab of the same browser that has just approved one tells it over the `BroadcastChannel` `openpleat-mcp`.
+A page connects to the hub while the person has a grant, so everyone else costs nothing. Any tab can serve all workspaces. When an app opens a document of a workspace that is not chosen, the tab opens and the sidebar stays with the person. Another tab of the same browser that has just approved one tells it over the `BroadcastChannel` `mcpdraw-mcp`.
 
 The grant exists, and `GET /api/v1/mcp/apps` lists it, from the answer to `decide` on, because the tab connects before the app has fetched its tokens. Whenever its connection ends, a tab asks for that list again, with growing pauses, and only comes back while an app is connected. The text `ping` is answered with `pong` without waking the hub, so a tab notices a dead connection. A reply is at most 16 MB (`MAX_MESSAGE` in `cloud/src/mcp-common.ts`); instead of a larger result the tab sends an error that says so.
 

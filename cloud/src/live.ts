@@ -11,7 +11,7 @@ export const live = new Hono<App>()
 live.get('/w/:ws/files/:id/live', async (c) => {
   if (c.req.header('upgrade')?.toLowerCase() !== 'websocket') throw fail('bad-request', 'This is only for live editing.')
   // A page of someone else can open a WebSocket with the cookie of a visitor, and would be able to read the answers.
-  if (!credentials(c.req.raw).bearer && !sameOrigin(c)) throw fail('forbidden', 'This request did not come from Openpleat.')
+  if (!credentials(c.req.raw).bearer && !sameOrigin(c)) throw fail('forbidden', 'This request did not come from MCPDraw.')
   const { workspace } = await member(c), file = await fileOf(c.env, workspace, c.req.param('id'))
   if (!file) throw fail('not-found', 'This file no longer exists.')
   if (file.kind !== 'canvas' && file.kind !== 'markdown' && file.kind !== 'html') throw fail('bad-request', 'Only documents can be edited live.')

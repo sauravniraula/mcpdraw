@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import type { McpAccess, Role } from '../../src/shared/cloud'
-import { sameOrigin } from './access'
+import { homeOf, sameOrigin } from './access'
 import { credentials } from './auth'
 import type { App } from './env'
 import { fail } from './http'
@@ -31,7 +31,7 @@ mcp.post('/mcp', async (c) => {
   const row = token && SECRET.test(token) ? await env.DB.prepare(`SELECT g.id, g.user, g.access, g.name, g.used, (SELECT json_group_array(m.role) FROM member m WHERE ${REACH}) AS roles
     FROM mcp_grant g WHERE g.token = ? AND g.token_expires > ?`).bind(await hashOf(token), now).first<Row>() : null
   const roles = row ? JSON.parse(row.roles) as Role[] : []
-  if (!row || !roles.length) return failure(null, -32001, 'Sign in first.', 401, { 'www-authenticate': challengeOf(env, given !== undefined) })
+  if (!row || !roles.length) return failure(null, -32001, 'Sign in first.', 401, { 'www-authenticate': challengeOf(homeOf(c), given !== undefined) })
   if (Number(c.req.header('content-length')) > MAX_MESSAGE) return failure(null, -32600, 'The message is too large.', 413)
   if (c.req.header('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return failure(null, -32600, 'Content-Type must be application/json.', 415)
   // Apps call many tools in a row, so this is written at most once a minute.
@@ -49,7 +49,7 @@ export const tabs = new Hono<App>()
 tabs.get('/hub', async (c) => {
   if (c.req.header('upgrade')?.toLowerCase() !== 'websocket') throw fail('bad-request', 'This is only for tabs that work for AI apps.')
   // A page of someone else can open a WebSocket with the cookie of a visitor, and would get what the apps send.
-  if (credentials(c.req.raw).bearer || !sameOrigin(c)) throw fail('forbidden', 'This request did not come from Openpleat.')
+  if (credentials(c.req.raw).bearer || !sameOrigin(c)) throw fail('forbidden', 'This request did not come from MCPDraw.')
   const { user, id: session } = c.var.session
   // Only what is made here goes on. Whatever else the browser sent, the cookie among it, stays behind.
   const facts: Facts = { type: 'tab', session }

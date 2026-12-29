@@ -1,7 +1,7 @@
 import type { CloudUser, CloudWorkspace, LiveRoom, Role, SyncStatus } from './cloud'
 
 /** The product name. Everything the interface says about the app uses it. */
-export const APP_NAME = 'Openpleat'
+export const APP_NAME = 'MCPDraw'
 
 export type DocKind = 'markdown' | 'html' | 'canvas'
 export type ExportFormat = 'pdf' | 'png' | 'svg' | 'html'
