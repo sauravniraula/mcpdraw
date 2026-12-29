@@ -12,9 +12,6 @@ use url::Url;
 
 const CLIENT: &str = "openpleat-desktop";
 const GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
-/// Where the keychain has the session. Both keep the name the app had when it got them: with another one, everybody would
-/// be signed out by an update.
-pub const SERVICE: &str = "com.sauravniraula.openpleat";
 const ITEM: &str = "cloud-session";
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -27,7 +24,7 @@ pub struct Session {
 
 pub enum Place {
     /// `file` is for a Linux without a secret service.
-    Keychain { service: &'static str, file: PathBuf },
+    Keychain { service: String, file: PathBuf },
     /// Tests must not touch the keychain of the person.
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     File(PathBuf),

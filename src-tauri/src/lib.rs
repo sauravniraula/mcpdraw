@@ -70,15 +70,15 @@ struct AutoSaveItem(CheckMenuItem<Wry>);
 /// Where the app keeps its own settings. Debug builds can point it elsewhere for tests.
 fn data_dir(app: &AppHandle) -> Reply<PathBuf> {
     #[cfg(debug_assertions)]
-    if let Some(dir) = std::env::var_os("WHITEPAPER_DATA_DIR") {
+    if let Some(dir) = std::env::var_os("OPENPLEAT_DATA_DIR") {
         return Ok(dir.into());
     }
     app.path().app_data_dir().map_err(|e| e.to_string())
 }
 
-/// Debug builds started with WHITEPAPER_HIDDEN=1 stay off the user's screen and never take the focus.
+/// Debug builds started with OPENPLEAT_HIDDEN=1 stay off the user's screen and never take the focus.
 fn hidden_for_tests() -> bool {
-    cfg!(debug_assertions) && std::env::var_os("WHITEPAPER_HIDDEN").is_some()
+    cfg!(debug_assertions) && std::env::var_os("OPENPLEAT_HIDDEN").is_some()
 }
 
 struct DialogGuard(AppHandle);

@@ -1,4 +1,4 @@
-# Whitepaper on the web
+# Openpleat on the web
 
 One Cloudflare Worker with the page, accounts, files and live editing. How it is built is in [docs/cloud/PLAN.md](../docs/cloud/PLAN.md). All commands are run in the root of the repository.
 

@@ -126,7 +126,7 @@ describe('connecting', () => {
     await settle()
     expect([Socket.all.length, asked]).toEqual([1, 2])
     status = 200
-    window.dispatchEvent(new Event('whitepaper:signed-in'))
+    window.dispatchEvent(new Event('openpleat:signed-in'))
     await settle()
     last().open()
     // Somebody took the person out of the workspace, and the grants with that.

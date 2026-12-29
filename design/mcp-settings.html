@@ -42,7 +42,7 @@
         <header class="dialog-head"><h2>MCP server<small><span class="status-mark" data-state="off" aria-hidden="true"></span>Off</small></h2><button class="switch" role="switch" aria-checked="false" aria-label="MCP server"></button><button aria-label="Close" title="Close"><svg class="lucide" width="16" height="16" aria-hidden="true"><use href="#x"/></svg></button></header>
         <div class="dialog-body">
           <div class="part">
-            <h3 class="lead">Let AI apps work in Whitepaper</h3>
+            <h3 class="lead">Let AI apps work in Openpleat</h3>
             <p>Apps such as Claude or Cursor can then write, draw and edit with you.</p>
             <ul class="points">
               <li><svg class="lucide" width="16" height="16" aria-hidden="true"><use href="#laptop"/></svg><span>Only apps on this computer can connect.</span></li>
@@ -65,9 +65,9 @@
             <ol class="setup">
               <li>Run this in a terminal.<div class="block"><code class="selectable">claude mcp add --scope user \
   --transport http \
-  whitepaper http://127.0.0.1:23847/mcp</code><button class="button" aria-live="polite"><svg class="lucide" width="14" height="14" aria-hidden="true"><use href="#copy"/></svg>Copy</button></div></li>
-              <li>In Claude Code, run <strong>/mcp</strong>, pick <strong>whitepaper</strong> and choose <strong>Authenticate</strong>.</li>
-              <li>Choose <strong>Allow</strong> when Whitepaper comes forward.</li>
+  openpleat http://127.0.0.1:23847/mcp</code><button class="button" aria-live="polite"><svg class="lucide" width="14" height="14" aria-hidden="true"><use href="#copy"/></svg>Copy</button></div></li>
+              <li>In Claude Code, run <strong>/mcp</strong>, pick <strong>openpleat</strong> and choose <strong>Authenticate</strong>.</li>
+              <li>Choose <strong>Allow</strong> when Openpleat comes forward.</li>
             </ol>
           </div>
           <div class="part">
@@ -112,13 +112,13 @@
             <ol class="setup">
               <li>Open <strong>~/.cursor/mcp.json</strong> and add this.<div class="block"><code class="selectable">{
   "mcpServers": {
-    "whitepaper": {
+    "openpleat": {
       "url": "http://127.0.0.1:23847/mcp"
     }
   }
 }</code><button class="button" aria-live="polite"><svg class="lucide" width="14" height="14" aria-hidden="true"><use href="#check"/></svg>Copied</button></div></li>
-              <li>In Cursor, open <strong>Customize</strong>, then <strong>MCPs</strong>, and click <strong>Sign In</strong> on whitepaper.</li>
-              <li>Choose <strong>Allow</strong> when Whitepaper comes forward.</li>
+              <li>In Cursor, open <strong>Customize</strong>, then <strong>MCPs</strong>, and click <strong>Sign In</strong> on openpleat.</li>
+              <li>Choose <strong>Allow</strong> when Openpleat comes forward.</li>
             </ol>
           </div>
         </div>
@@ -134,7 +134,7 @@
             <ol class="setup">
               <li>Copy the address.<div class="block"><code class="selectable">http://127.0.0.1:23847/mcp</code><button class="button" aria-live="polite"><svg class="lucide" width="14" height="14" aria-hidden="true"><use href="#copy"/></svg>Copy</button></div></li>
               <li>Add an MCP server in the app and paste it. Some apps call it a “custom connector”.</li>
-              <li>Choose <strong>Allow</strong> when Whitepaper comes forward.</li>
+              <li>Choose <strong>Allow</strong> when Openpleat comes forward.</li>
             </ol>
           </div>
         </div>
@@ -147,7 +147,7 @@
         <div class="dialog-body">
           <div class="notice" role="alert">
             <strong>Port 23847 is already in use</strong>
-            <p>Another program has it. Close that program and try again, or give Whitepaper another port.</p>
+            <p>Another program has it. Close that program and try again, or give Openpleat another port.</p>
             <div class="actions"><button class="button"><svg class="lucide" width="14" height="14" aria-hidden="true"><use href="#rotate-ccw"/></svg>Try again</button></div>
             <hr>
             <form>

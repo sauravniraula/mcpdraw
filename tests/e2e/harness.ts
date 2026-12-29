@@ -226,7 +226,7 @@ export class Harness {
           cancelSignIn: { state: 'signed-out' as const, code: undefined, link: undefined },
           signOut: { state: 'signed-out' as const, user: null, workspaces: [], conflicts: [], lastSynced: null },
           now: { state: 'idle' as const, error: undefined, lastSynced: Date.now() },
-          setWorkspace: { workspaces: this.sync.workspaces.map((w) => (w.id === id ? { ...w, synced: !!on, folder: w.folder ?? `/Users/mira/Documents/Whitepaper/${w.name}` } : w)) }
+          setWorkspace: { workspaces: this.sync.workspaces.map((w) => (w.id === id ? { ...w, synced: !!on, folder: w.folder ?? `/Users/mira/Documents/Openpleat/${w.name}` } : w)) }
         }[what]!
         return (this.sync = { ...this.sync, ...change })
       },

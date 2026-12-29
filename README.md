@@ -1,14 +1,14 @@
-![Whitepaper: Markdown, HTML and an edgeless canvas](build/banner.png)
+![Openpleat: Markdown, HTML and an edgeless canvas](build/banner.png)
 
-Whitepaper is a desktop editor for three kinds of document:
+Openpleat is a desktop editor for three kinds of document:
 
 - **Markdown** (`.md`, `.markdown`), written beside a live preview.
 - **HTML** (`.html`, `.htm`), edited and run side by side. Pages run in an isolated frame with no access to the app or your files.
 - **Boards** (`.board`), edgeless canvases for shapes, curves, connectors, pen paths, freehand drawing, text, sticky notes, frames and images. Frames can arrange what is on them (auto layout), and components have variants, and instances that follow every change. A board can have several pages. Colours, sizes and fonts can be named, and whatever uses a name follows it on every page; colours also have a light and a dark value. Live Markdown and HTML documents can sit on a board too.
 
-Documents open in tabs. Changes are saved by themselves about a second after you stop; File > Auto Save turns that off. A dot marks changes that are not saved yet, and Whitepaper asks before closing anything that has them. It never saves by itself over a file that another app has changed, moved or deleted. Files can be opened from the start screen, the + menu or by dropping them on the window. The window follows the system's light or dark setting; documents and boards keep their own colours.
+Documents open in tabs. Changes are saved by themselves about a second after you stop; File > Auto Save turns that off. A dot marks changes that are not saved yet, and Openpleat asks before closing anything that has them. It never saves by itself over a file that another app has changed, moved or deleted. Files can be opened from the start screen, the + menu or by dropping them on the window. The window follows the system's light or dark setting; documents and boards keep their own colours.
 
-Everything you make is kept in one folder, the library. It starts out in the app's own data: `~/Library/Application Support/com.sauravniraula.whitepaper/Whitepaper` on a Mac, `~/.local/share/com.sauravniraula.whitepaper/Whitepaper` on Linux. **Change folder…** in the menu of My workspace puts the library anywhere else, such as a folder that is synced or backed up, and takes your files along if you want. Programs that remove apps completely may delete the app's data too, so choose a folder of your own if you use one.
+Everything you make is kept in one folder, the library. It starts out in the app's own data: `~/Library/Application Support/com.sauravniraula.openpleat/Openpleat` on a Mac, `~/.local/share/com.sauravniraula.openpleat/Openpleat` on Linux. **Change folder…** in the menu of My workspace puts the library anywhere else, such as a folder that is synced or backed up, and takes your files along if you want. Programs that remove apps completely may delete the app's data too, so choose a folder of your own if you use one.
 
 The sidebar on the left lists your workspaces, and below them the files of the one you choose. *My workspace* is the library itself. **+** makes more, each with a folder of its own in the library. **Change folder…** in the menu of a local one puts it anywhere else, with or without its files. Drag the line between the two lists to change their heights.
 
@@ -24,11 +24,11 @@ In a workspace you can make documents and folders there, rename them, drag them 
 
 ## Download
 
-Installers for Macs with Apple silicon and for Linux on x86_64 and ARM64 are on the [releases page](https://github.com/sauravniraula/whitepaper/releases). The Mac version is also on [openpleat.pages.dev](https://openpleat.pages.dev).
+Installers for Macs with Apple silicon and for Linux on x86_64 and ARM64 are on the [releases page](https://github.com/sauravniraula/openpleat/releases). The Mac version is also on [openpleat.pages.dev](https://openpleat.pages.dev).
 
 ## Running
 
-Whitepaper is a [Tauri 2](https://v2.tauri.app) app with a React and TypeScript interface. It draws in the system's web view: WKWebView on macOS, WebView2 on Windows and WebKitGTK on Linux. There is no Electron code.
+Openpleat is a [Tauri 2](https://v2.tauri.app) app with a React and TypeScript interface. It draws in the system's web view: WKWebView on macOS, WebView2 on Windows and WebKitGTK on Linux. There is no Electron code.
 
 You need Node.js, Rust and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system.
 
@@ -44,7 +44,7 @@ The same editor runs in a browser, with accounts, workspaces that several people
 The desktop app lists the workspaces of your account too. Choose one to download it; from then on its folder in the library and the cloud stay the same, both ways. When a file was changed here and there at once, both versions stay. A right-click makes a local workspace one of the cloud, keeps one of the cloud only on this computer, or removes it from this computer. Builds offer this when they are made with the address of a server:
 
 ```sh
-WHITEPAPER_CLOUD_URL=https://app.example.com npm run tauri build
+OPENPLEAT_CLOUD_URL=https://app.example.com npm run tauri build
 ```
 
 ## Fonts
@@ -88,11 +88,11 @@ This builds an installer for the system it runs on. To publish a release, set th
 
 ## AI apps (MCP)
 
-Whitepaper has a built-in [MCP](https://modelcontextprotocol.io) server, so AI apps can do what you can do in it: create, read and change documents, draw on boards, arrange, export, save, and organise your library.
+Openpleat has a built-in [MCP](https://modelcontextprotocol.io) server, so AI apps can do what you can do in it: create, read and change documents, draw on boards, arrange, export, save, and organise your library.
 
 1. Choose File > MCP Server…, or the MCP button at the top right, and then **Turn on**.
 2. Pick your AI app and follow the steps. Claude Code gets a command to run in a terminal, and Cursor a few lines for `~/.cursor/mcp.json`. For another app, copy the address, for example `http://127.0.0.1:23847/mcp`, and add it there as a remote (Streamable HTTP) MCP server.
-3. Start the sign-in in the app: **Authenticate** under `/mcp` in Claude Code, or **Sign In** under Customize > MCPs in Cursor. Then choose **Allow** when Whitepaper comes forward.
+3. Start the sign-in in the app: **Authenticate** under `/mcp` in Claude Code, or **Sign In** under Customize > MCPs in Cursor. Then choose **Allow** when Openpleat comes forward.
 
 Once an app is connected, **Connect an app** in the same dialog shows the steps again.
 
@@ -100,7 +100,7 @@ To show an AI app what you mean, select it on the board and say "this". Or right
 
 The server also teaches AI apps to build boards the way a designer does: a page per subject, a frame per screen, named layers, variables, components and auto layout. They get the short version when they connect and look up the rest with `get_design_guide`. In apps that support MCP prompts, `design_board` starts a design that way.
 
-**Always running** starts Whitepaper at login without a window and keeps it in the menu bar when you close the window, so the server is always available.
+**Always running** starts Openpleat at login without a window and keeps it in the menu bar when you close the window, so the server is always available.
 
 The server is off until you switch it on, only answers on this computer, and only lets in apps you have allowed, using OAuth. An app you allow can open and save documents anywhere your account can. You can disconnect it in the same dialog. Apps that can only return to their own link type, such as `cursor://`, cannot sign in.
 
@@ -109,7 +109,7 @@ The server is off until you switch it on, only answers on this computer, and onl
 The web version has an MCP server too, at `https://openpleat.pages.dev/mcp`. For Claude Code:
 
 ```sh
-claude mcp add --scope user --transport http whitepaper https://openpleat.pages.dev/mcp
+claude mcp add --scope user --transport http openpleat https://openpleat.pages.dev/mcp
 ```
 
 Then run `/mcp`, choose **Authenticate**, and pick a workspace on the page that opens. The app works in that workspace only, through a browser tab where you have it open, so you see what it does. You decide whether it can edit or only view, and it can never do more than you. Account lists the connected apps and disconnects them.

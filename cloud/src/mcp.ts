@@ -49,7 +49,7 @@ export const tabs = new Hono<App>()
 tabs.get('/hub', async (c) => {
   if (c.req.header('upgrade')?.toLowerCase() !== 'websocket') throw fail('bad-request', 'This is only for tabs that work for AI apps.')
   // A page of someone else can open a WebSocket with the cookie of a visitor, and would get what the apps send.
-  if (credentials(c.req.raw).bearer || !sameOrigin(c)) throw fail('forbidden', 'This request did not come from Whitepaper.')
+  if (credentials(c.req.raw).bearer || !sameOrigin(c)) throw fail('forbidden', 'This request did not come from Openpleat.')
   const { user, id: session } = c.var.session
   // Only what is made here goes on. Whatever else the browser sent, the cookie among it, stays behind.
   const facts: Facts = { type: 'tab', session }

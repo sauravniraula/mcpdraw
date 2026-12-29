@@ -67,8 +67,8 @@ pub fn place(app: &AppHandle) -> Reply<(PathBuf, bool)> {
     let (data, own) = (data_dir(app)?, own(app)?);
     let documents = app.path().document_dir().ok();
     #[cfg(debug_assertions)]
-    let documents = if std::env::var_os("WHITEPAPER_DATA_DIR").is_some() { Some(data.join("Documents")) } else { documents };
-    let settings = settle(&data, &own, documents.map(|d| d.join(renamed::FIRST_NAME)));
+    let documents = if std::env::var_os("OPENPLEAT_DATA_DIR").is_some() { Some(data.join("Documents")) } else { documents };
+    let settings = settle(&data, &own, documents.map(|d| d.join(renamed::OLD_NAME)));
     match settings.path {
         None => {
             fs::create_dir_all(&own).map_err(|e| files::explain(&e))?;
@@ -260,7 +260,7 @@ fn change(app: &AppHandle, to: Option<PathBuf>, take: bool) -> Reply<Changed> {
 #[tauri::command]
 pub async fn library_change(app: AppHandle, window: WebviewWindow, default: bool) -> Reply<Option<Changed>> {
     let to = if default { None } else {
-        let Some(picked) = pick(&app, &window, "Choose where Whitepaper keeps your documents") else { return Ok(None) };
+        let Some(picked) = pick(&app, &window, "Choose where Openpleat keeps your documents") else { return Ok(None) };
         Some(picked)
     };
     let target = files::resolve(to.as_deref().unwrap_or(&own(&app)?));
@@ -270,7 +270,7 @@ pub async fn library_change(app: AppHandle, window: WebviewWindow, default: bool
         if from != target && contents(&from).is_ok_and(|c| !c.is_empty()) {
             let title = if default { "Move your files back to the default folder?".into() } else { format!("Move your files to “{}”?", files::file_name(&target)) };
             let others = if app.state::<Known>().lock().unwrap().is_empty() { "" } else { " The folders of your other workspaces that are in it move either way." };
-            let text = format!("Whitepaper will show what is in the new folder. If you leave your files, they stay in {}.{others}", from.display());
+            let text = format!("Openpleat will show what is in the new folder. If you leave your files, they stay in {}.{others}", from.display());
             match ask(&app, title, &text, "Move Files", Some("Leave Files")) {
                 "Move Files" => take = true,
                 "Leave Files" => {}
@@ -377,11 +377,11 @@ mod tests {
     fn files_of_the_first_version_move_over_once() {
         let tmp = tempfile::tempdir().unwrap();
         let (data, old) = (tmp.path().join("data"), tmp.path().join("Documents/Openfold"));
-        let own = data.join("Whitepaper");
+        let own = data.join("Openpleat");
         put(&old, "plan.board", "b");
         // Someone new to the app: nothing in Documents is touched.
         let fresh = tmp.path().join("fresh");
-        assert_eq!(settle(&fresh, &fresh.join("Whitepaper"), Some(old.clone())), Settings::default());
+        assert_eq!(settle(&fresh, &fresh.join("Openpleat"), Some(old.clone())), Settings::default());
         assert!(old.join("plan.board").exists() && fresh.join("library.json").exists());
 
         put(&data, "recent.json", &serde_json::json!([{ "path": old.join("plan.board"), "opened": 5 }, { "path": "/elsewhere/x.md", "opened": 4 }]).to_string());
@@ -402,10 +402,10 @@ mod tests {
         let (data, old) = (tmp.path().join("data"), tmp.path().join("Documents/Openfold"));
         put(&old, "a.md", "old");
         put(&data, "recent.json", "[]");
-        put(&data, "Whitepaper/a.md", "new");
+        put(&data, "Openpleat/a.md", "new");
         let settled = Settings { path: Some(old.clone()) };
-        assert_eq!(settle(&data, &data.join("Whitepaper"), Some(old.clone())), settled);
-        assert_eq!(settle(&data, &data.join("Whitepaper"), None), settled);
+        assert_eq!(settle(&data, &data.join("Openpleat"), Some(old.clone())), settled);
+        assert_eq!(settle(&data, &data.join("Openpleat"), None), settled);
         assert_eq!(read(&old, "a.md"), Some("old".into()));
     }
 }

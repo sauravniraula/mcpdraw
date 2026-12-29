@@ -1,4 +1,4 @@
-# Whitepaper brand
+# Openpleat brand
 
 ## The idea
 

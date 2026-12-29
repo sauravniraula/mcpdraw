@@ -11,7 +11,7 @@ interface Mail { to: string; subject: string; /** Paragraphs. */ text: string[];
 async function send(env: Env, { to, subject, text, label, url, after }: Mail): Promise<void> {
   if (!canMail(env)) return
   const body = JSON.stringify({
-    from: `Whitepaper <${env.EMAIL_FROM}>`, to: [to], subject,
+    from: `Openpleat <${env.EMAIL_FROM}>`, to: [to], subject,
     text: [...text, `${label}:\n${url}`, after].join('\n\n') + '\n',
     html: `<!doctype html><html><body>${text.map((t) => `<p>${esc(t)}</p>`).join('')}<p><a href="${esc(url)}">${esc(label)}</a></p><p>${esc(after)}</p></body></html>`
   })
@@ -31,27 +31,27 @@ async function send(env: Env, { to, subject, text, label, url, after }: Mail): P
 }
 
 export const mailVerify = (env: Env, to: string, url: string) => send(env, {
-  to, url, subject: 'Confirm your address for Whitepaper', label: 'Confirm address',
-  text: ['A Whitepaper account was created with this address. Confirm that it is yours, then sign in.'],
+  to, url, subject: 'Confirm your address for Openpleat', label: 'Confirm address',
+  text: ['An Openpleat account was created with this address. Confirm that it is yours, then sign in.'],
   after: 'The link works for one hour. If you did not create the account, do not open it.'
 })
 
 export const mailReset = (env: Env, to: string, token: string) => send(env, {
   // The page needs the address to make the new secret. See src/renderer/src/web/password.ts.
-  to, url: `${env.APP_URL}/reset?token=${encodeURIComponent(token)}&email=${encodeURIComponent(to)}`, subject: 'Choose a new password for Whitepaper', label: 'Choose a new password',
-  text: ['Someone, probably you, asked to change the password of your Whitepaper account.'],
+  to, url: `${env.APP_URL}/reset?token=${encodeURIComponent(token)}&email=${encodeURIComponent(to)}`, subject: 'Choose a new password for Openpleat', label: 'Choose a new password',
+  text: ['Someone, probably you, asked to change the password of your Openpleat account.'],
   after: 'The link works once and for one hour. If this was not you, ignore this mail; your password stays as it is.'
 })
 
 /** The page does not say that an address is taken, so the person who owns it is told here. */
 export const mailExists = (env: Env, to: string) => send(env, {
-  to, url: `${env.APP_URL}/reset`, subject: 'You already have a Whitepaper account', label: 'Choose a new password',
-  text: ['Someone, probably you, tried to create a Whitepaper account with this address. There already is one, so you can sign in.'],
+  to, url: `${env.APP_URL}/reset`, subject: 'You already have an Openpleat account', label: 'Choose a new password',
+  text: ['Someone, probably you, tried to create an Openpleat account with this address. There already is one, so you can sign in.'],
   after: 'If you do not know its password, choose a new one with the link. If this was not you, ignore this mail.'
 })
 
 export const mailInvite = (env: Env, to: string, id: string, by: { name: string; email: string }, workspace: string) => send(env, {
-  to, url: `${env.APP_URL}/invite/${encodeURIComponent(id)}`, subject: `${plain(by.name)} invites you to “${plain(workspace)}” on Whitepaper`, label: 'Open the invitation',
+  to, url: `${env.APP_URL}/invite/${encodeURIComponent(id)}`, subject: `${plain(by.name)} invites you to “${plain(workspace)}” on Openpleat`, label: 'Open the invitation',
   text: [`${plain(by.name)} (${by.email}) invites you to work together in “${plain(workspace)}”.`, `Sign in or create an account with this address, ${to}.`],
   after: 'The invitation is valid for 7 days. If you do not know this person, ignore this mail.'
 })

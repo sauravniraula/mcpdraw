@@ -74,8 +74,8 @@ export function Spaces() {
   // From the menu beside the title of the files.
   useEffect(() => {
     const asked = (e: Event) => rename((e as CustomEvent<string>).detail, true)
-    window.addEventListener('whitepaper:rename-workspace', asked)
-    return () => window.removeEventListener('whitepaper:rename-workspace', asked)
+    window.addEventListener('openpleat:rename-workspace', asked)
+    return () => window.removeEventListener('openpleat:rename-workspace', asked)
   }, [])
   if (!on) return null
 

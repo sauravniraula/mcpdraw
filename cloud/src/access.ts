@@ -28,7 +28,7 @@ async function known(c: Context<App>, bearer: boolean, refresh: boolean): Promis
 /** Lets in whoever is signed in, with the cookie of the browser or the bearer token of the desktop app, and sets `session`. */
 export const requireSession: MiddlewareHandler<App> = async (c, next) => {
   const { bearer, headers } = credentials(c.req.raw)
-  if (!bearer && c.req.method !== 'GET' && c.req.method !== 'HEAD' && !sameOrigin(c)) throw fail('forbidden', 'This request did not come from Whitepaper.')
+  if (!bearer && c.req.method !== 'GET' && c.req.method !== 'HEAD' && !sameOrigin(c)) throw fail('forbidden', 'This request did not come from Openpleat.')
   if (!bearer && !headers.has('cookie')) throw fail('signed-out', 'Sign in to continue.')
   const upgrade = c.req.header('upgrade') !== undefined, session = await known(c, bearer, !upgrade)
   if (session) { c.set('session', session); return next() }

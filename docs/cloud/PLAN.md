@@ -1,6 +1,6 @@
-# Whitepaper on the web
+# Openpleat on the web
 
-Whitepaper in the browser with accounts, workspaces for several people, live editing, and sync for the desktop app. All content is private in R2.
+Openpleat in the browser with accounts, workspaces for several people, live editing, and sync for the desktop app. All content is private in R2.
 
 ## Decisions
 
@@ -71,7 +71,7 @@ Workspaces, members and invitations use the organization routes of Better Auth.
 - A shared link gives one document to look at, and nothing else: no names of people, workspace, folders or other files, no writing, no rendering, no room. An unknown link, one that was turned off and one of a deleted file give the same `not-found`.
 - A shared HTML or Markdown document gives only those files beside it that it names itself, or that a stylesheet or script it names does. The folder is not shared.
 - Passwords, tokens and content never reach a log. Addresses contain tokens, so requests are not logged at all.
-- The desktop app offers sync only in a build made with `WHITEPAPER_CLOUD_URL`. There is no address in the code: whoever owned a made-up one would get the sessions.
+- The desktop app offers sync only in a build made with `OPENPLEAT_CLOUD_URL`. There is no address in the code: whoever owned a made-up one would get the sessions.
 - A room keeps what it receives in its own storage at once, writes R2 within 2 seconds of a pause and at least every 10, and clears its storage once R2 has it.
 
 ## Signatures between the parts

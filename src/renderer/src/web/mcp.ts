@@ -120,7 +120,7 @@ export function startMcp(): () => void {
   const online = () => { check(); if (timer) back() }
   const beat = setInterval(check, BEAT)
   const off = onApps(back)
-  const listeners: [EventTarget, string, () => void][] = [[window, 'focus', front], [document, 'visibilitychange', front], [window, 'online', online], [window, 'whitepaper:signed-in', back]]
+  const listeners: [EventTarget, string, () => void][] = [[window, 'focus', front], [document, 'visibilitychange', front], [window, 'online', online], [window, 'openpleat:signed-in', back]]
   for (const [on, name, fn] of listeners) on.addEventListener(name, fn)
   void look()
   return () => {

@@ -9,7 +9,7 @@ use std::time::Duration;
 use url::{Host, Url};
 
 /// Where the service is. Only a build that is given an address offers to sign in: whoever owned a made-up one would get the sessions.
-const SERVER: Option<&str> = option_env!("WHITEPAPER_CLOUD_URL");
+const SERVER: Option<&str> = option_env!("OPENPLEAT_CLOUD_URL");
 
 /// As in `src/shared/cloud.ts`.
 pub const MAX_DOCUMENT: u64 = 25 * 1024 * 1024;
@@ -78,7 +78,7 @@ pub enum Failure {
 /// Debug builds can use another server, also one on this computer.
 pub fn server() -> Reply<Url> {
     #[cfg(debug_assertions)]
-    let other = std::env::var("WHITEPAPER_CLOUD_URL").ok();
+    let other = std::env::var("OPENPLEAT_CLOUD_URL").ok();
     #[cfg(not(debug_assertions))]
     let other = None::<String>;
     address(other.as_deref().or(SERVER).ok_or("This version has no cloud to sign in to.")?, cfg!(debug_assertions))
@@ -106,7 +106,7 @@ fn on_this_computer(url: &Url) -> bool {
 pub fn http(server: &Url) -> Reply<reqwest::Client> {
     // The person finds this in the list of sessions.
     let system = match std::env::consts::OS { "macos" => "macOS", "windows" => "Windows", _ => "Linux" };
-    let mut http = reqwest::Client::builder().user_agent(format!("Whitepaper/{} ({system})", env!("CARGO_PKG_VERSION"))).redirect(redirect::Policy::none()).connect_timeout(Duration::from_secs(15));
+    let mut http = reqwest::Client::builder().user_agent(format!("Openpleat/{} ({system})", env!("CARGO_PKG_VERSION"))).redirect(redirect::Policy::none()).connect_timeout(Duration::from_secs(15));
     if on_this_computer(server) {
         http = http.no_proxy();
     } else {
@@ -312,7 +312,7 @@ mod tests {
         for local in ["http://localhost:8787", "http://127.0.0.1:1", "http://[::1]:1"] {
             assert!(address(local, true).is_ok() && address(local, false).is_err(), "{local}");
         }
-        for bad in ["http://example.com", "http://localhost.example.com", "ftp://localhost", "example.com", ""] {
+        for bad in ["http://example.com", "http://localhost.example.com", "ftp://localhost", "openpleat.com", ""] {
             assert!(address(bad, true).is_err(), "{bad}");
         }
     }
