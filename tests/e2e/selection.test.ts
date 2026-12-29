@@ -33,9 +33,9 @@ test('copies what is selected in words an AI app can look up', async ({ app, pag
   await page.locator('[data-element=a]').click({ button: 'right' })
   await choose()
   await expect(page.getByText('Copied. Paste it into a chat with your AI app.')).toBeVisible()
-  expect(await copied(app)).toBe(`Selected on the page "Page 1" of the Openpleat board "shop.board" (${path}):
+  expect(await copied(app)).toBe(`Selected on the page "Page 1" of the MCPDraw board "shop.board" (${path}):
 - folder "Form", id o, 3 elements, on frame "Checkout", at 20, 20, 220 x 160
-To look at it, use the Openpleat MCP tools: open_document with the path above, then read_elements with these ids.`)
+To look at it, use the MCPDraw MCP tools: open_document with the path above, then read_elements with these ids.`)
   // The id leads an AI app to the same elements.
   expect((await app.call('read_elements', { ids: ['o'] })).elements.map((e: { id: string }) => e.id)).toEqual(['a', 'b', 'c'])
 

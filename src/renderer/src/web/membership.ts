@@ -100,7 +100,7 @@ export function startAccount(user: Me['user']): () => void {
     })
   ]
   window.addEventListener('popstate', back)
-  window.addEventListener('openpleat:workspaces', soon)
+  window.addEventListener('mcpdraw:workspaces', soon)
   window.addEventListener('focus', focus)
-  return () => { off.forEach((f) => f()); clearTimeout(timer); timer = undefined; window.removeEventListener('popstate', back); window.removeEventListener('openpleat:workspaces', soon); window.removeEventListener('focus', focus) }
+  return () => { off.forEach((f) => f()); clearTimeout(timer); timer = undefined; window.removeEventListener('popstate', back); window.removeEventListener('mcpdraw:workspaces', soon); window.removeEventListener('focus', focus) }
 }

@@ -1,5 +1,6 @@
 import { Hono, type Handler } from 'hono'
 import type { CloudConfig, CloudWorkspace, Me } from '../../src/shared/cloud'
+import { homeOf } from './access'
 import { authFor, credentials, ensureWorkspace, hasPasswords, MAX_WORKSPACES } from './auth'
 import type { App, Env } from './env'
 import { canMail } from './mail'
@@ -25,7 +26,12 @@ accounts.get('/me', async (c) => {
 /** Everything below /api/auth: Better Auth checks the Origin and the session itself. */
 export const authHandler: Handler<App> = async (c) => {
   const auth = await authFor(c.env)
-  return auth.handler(new Request(c.req.raw, { headers: credentials(c.req.raw).headers }))
+  const res = await auth.handler(new Request(c.req.raw, { headers: credentials(c.req.raw).headers })), home = homeOf(c)
+  if (home === c.env.APP_URL || c.req.path !== '/api/auth/device/code') return res
+  // A desktop app only opens a sign-in page at the address it asked. From the old one, the browser is led on.
+  const said = await res.text(), headers = new Headers(res.headers)
+  headers.delete('content-length')
+  return new Response(said.replaceAll(c.env.APP_URL, home), { status: res.status, headers })
 }
 
 export const config: Handler<App> = (c) =>

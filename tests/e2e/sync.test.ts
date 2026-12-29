@@ -6,7 +6,7 @@ import { expect, test, type Harness } from './harness'
 const user = { id: 'u1', name: 'Mira Chen', email: 'mira@example.com', image: null }
 const inside: Partial<SyncStatus> = {
   state: 'idle', user, lastSynced: Date.now() - 3 * 60_000,
-  workspaces: [{ id: 'a', name: 'Studio', role: 'owner', synced: true, folder: '/Users/mira/Documents/Openpleat/Studio' }, { id: 'b', name: 'Client <b>work</b>', role: 'viewer', synced: false, folder: null }]
+  workspaces: [{ id: 'a', name: 'Studio', role: 'owner', synced: true, folder: '/Users/mira/Documents/MCPDraw/Studio' }, { id: 'b', name: 'Client <b>work</b>', role: 'viewer', synced: false, folder: null }]
 }
 const button = (app: Harness) => app.page.getByRole('button', { name: /^Sync:/ })
 const open = async (app: Harness, status: Partial<SyncStatus> = {}) => {

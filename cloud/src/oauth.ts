@@ -1,5 +1,6 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import type { McpAccess, McpApp, McpRequest } from '../../src/shared/cloud'
+import { homeOf } from './access'
 import { consume, credentials } from './auth'
 import type { App, Env } from './env'
 import { readJson } from './files'
@@ -18,10 +19,12 @@ const MAX_FORM = 16 * 1024, MAX_QUERY = 8 * 1024, MAX_ADDRESS = 2048, MAX_REDIRE
 /** What an app can ask for. The person decides which one it gets, and `edit` includes `read`. */
 const SCOPES: McpAccess[] = ['read', 'edit']
 
-const resourceOf = (env: Env) => `${env.APP_URL}/mcp`
+const resourceOf = (home: string) => `${home}/mcp`
+/** An app that was connected at the old address keeps naming that one, and only believes answers that do too. */
+const homes = (env: Env) => env.OLD_URL ? [env.APP_URL, env.OLD_URL] : [env.APP_URL]
 /** What a request without a token is told, so that the app finds the way to sign in. */
-export const challengeOf = (env: Env, error: boolean) =>
-  `Bearer ${error ? 'error="invalid_token", ' : ''}resource_metadata="${env.APP_URL}/.well-known/oauth-protected-resource/mcp", scope="edit"`
+export const challengeOf = (home: string, error: boolean) =>
+  `Bearer ${error ? 'error="invalid_token", ' : ''}resource_metadata="${home}/.well-known/oauth-protected-resource/mcp", scope="edit"`
 
 /** An error in the form that OAuth has for it. */
 class Refused extends Error {
@@ -87,9 +90,9 @@ export function documentAddress(id: string, env: Env): URL | null {
   const url = id.length <= MAX_ADDRESS ? URL.parse(id) : null
   // Comparing with the usual way to write it also turns away dots in the path and other ways to say the same.
   if (!url || url.href !== id || url.protocol !== 'https:' || url.username || url.password || id.includes('#') || url.pathname === '/') return null
-  const host = url.hostname.replace(/\.+$/, ''), own = new URL(env.APP_URL).hostname
+  const host = url.hostname.replace(/\.+$/, ''), own = homes(env).map((h) => new URL(h).hostname)
   // Our own host has documents of other people, at the addresses of previews and shared links.
-  if (host === own || host.endsWith(`.${own}`)) return null
+  if (own.some((o) => host === o || host.endsWith(`.${o}`))) return null
   return /^[\d.]+$/.test(host) || !host.includes('.') || /\.(localhost|local|internal)$/.test(host) ? null : url
 }
 
@@ -157,8 +160,10 @@ class Form {
   }
   /** Tokens are only ever for this server. Older apps do not say which one they mean. */
   checkResource(env: Env): void {
-    if (!this.resources.every((r) => URL.parse(r)?.href === resourceOf(env))) throw new Refused('invalid_target', `resource must be ${resourceOf(env)}`)
+    if (!this.resources.every((r) => homes(env).some((h) => URL.parse(r)?.href === resourceOf(h)))) throw new Refused('invalid_target', `resource must be ${resourceOf(env.APP_URL)}`)
   }
+  /** The address at which the app looked for this server. */
+  homeOf(env: Env): string { return homes(env).find((h) => this.resources.some((r) => URL.parse(r)?.href === resourceOf(h))) ?? env.APP_URL }
 }
 
 interface Asked {
@@ -166,6 +171,7 @@ interface Asked {
   redirect: string
   state: string | null
   challenge: string
+  home: string
   /** What is wrong with the request of an app that is known otherwise. Only this may be sent to its address. */
   problem: Refused | null
 }
@@ -192,12 +198,12 @@ async function asked(c: Context<App>, query: string): Promise<Asked> {
     if (!(e instanceof Refused)) throw e
     problem = e
   }
-  return { client, redirect, state: form.get('state'), challenge, problem }
+  return { client, redirect, state: form.get('state'), challenge, home: form.homeOf(c.env), problem }
 }
 
 /** `iss` lets the app notice an answer from the wrong server (RFC 9207). */
-function answerTo(env: Env, { redirect, state }: Asked, answer: Record<string, string>): string {
-  const params = new URLSearchParams({ ...answer, ...(state !== null ? { state } : {}), iss: env.APP_URL })
+function answerTo({ redirect, state, home }: Asked, answer: Record<string, string>): string {
+  const params = new URLSearchParams({ ...answer, ...(state !== null ? { state } : {}), iss: home })
   return `${redirect}${redirect.includes('?') ? '&' : '?'}${params}`
 }
 
@@ -233,7 +239,7 @@ approvals.post('/mcp/decide', async (c) => {
   const { query, allow, workspaces, access } = await readJson(c, 4 * MAX_QUERY), { env } = c
   if (typeof query !== 'string' || typeof allow !== 'boolean') throw fail('bad-request', 'This request could not be read.')
   const request = await asked(c, query)
-  const back = (answer: Record<string, string>) => c.json({ to: answerTo(env, request, answer) })
+  const back = (answer: Record<string, string>) => c.json({ to: answerTo(request, answer) })
   if (request.problem) return back({ error: request.problem.code, error_description: request.problem.message })
   if (!allow) return back({ error: 'access_denied', error_description: 'The person did not allow it' })
   if (access !== 'read' && access !== 'edit') throw fail('bad-request', 'Choose what the app may do.')
@@ -322,11 +328,11 @@ oauth.onError((e) => {
 
 const PUBLIC = { 'cache-control': 'public, max-age=3600' }
 for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp']) oauth.get(path, (c) => c.json({
-  resource: resourceOf(c.env), authorization_servers: [c.env.APP_URL], scopes_supported: SCOPES, bearer_methods_supported: ['header'], resource_name: APP
+  resource: resourceOf(homeOf(c)), authorization_servers: [homeOf(c)], scopes_supported: SCOPES, bearer_methods_supported: ['header'], resource_name: APP
 }, 200, PUBLIC))
 
 oauth.get('/.well-known/oauth-authorization-server', (c) => {
-  const url = c.env.APP_URL
+  const url = homeOf(c)
   return c.json({
     issuer: url,
     authorization_endpoint: `${url}/connect`,

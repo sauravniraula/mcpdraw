@@ -75,9 +75,9 @@ export async function startWeb(): Promise<Cloud | null> {
   window.api = createWebApi({ user: me.user, workspaces: me.workspaces, open: open.id })
   return {
     menu: <CloudMenu me={me} offer={offer} account={account} />,
-    apps: <AppsButton onAccount={() => window.dispatchEvent(new Event('openpleat:apps'))} />,
+    apps: <AppsButton onAccount={() => window.dispatchEvent(new Event('mcpdraw:apps'))} />,
     share: (path) => <ShareButton path={path} />,
     openShare,
-    invite: () => window.dispatchEvent(new Event('openpleat:people'))
+    invite: () => window.dispatchEvent(new Event('mcpdraw:people'))
   }
 }

@@ -207,7 +207,7 @@ describe('keeping it current', () => {
 
   it('says when the person may have been taken out of the workspace', async () => {
     const heard = vi.fn(), tree = await start()
-    window.addEventListener('openpleat:workspaces', heard)
+    window.addEventListener('mcpdraw:workspaces', heard)
     await tree.sync()
     expect(heard).not.toHaveBeenCalled()
     vi.stubGlobal('fetch', async () => Response.json({ error: { code: 'not-found', message: 'No.' } }, { status: 404 }))

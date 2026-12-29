@@ -1,4 +1,9 @@
-Openpleat is an editor for Markdown, HTML and edgeless boards, with a built-in MCP server.
+MCPDraw is an editor for Markdown, HTML and edgeless boards, with a built-in MCP server.
+
+**New in 0.5.0**
+
+- **A new name.** Openpleat is now called MCPDraw. Quit Openpleat before you open MCPDraw for the first time: it then takes over your documents, settings, fonts, connected AI apps and sign-in. Afterwards you can delete Openpleat.
+- **A new address.** The web version is now at [mcpdraw.pages.dev](https://mcpdraw.pages.dev). Your account and password stay the same, but the browser asks you to sign in again. Old links lead there, and AI apps that are already connected keep working.
 
 **New in 0.4.6**
 
@@ -21,7 +26,7 @@ Openpleat is an editor for Markdown, HTML and edgeless boards, with a built-in M
 **New in 0.4.3**
 
 - **Workspaces.** The sidebar lists them, and choosing one shows its files. *My workspace* has everything you already had, where it was. Make more with +, and give each a folder of its own, also outside the library.
-- **Cloud.** Sign in to keep workspaces the same on this computer and at [openpleat.pages.dev](https://openpleat.pages.dev), where several people can edit one document at once. A local workspace can move to the cloud, and one from the cloud can stay only on this computer. It is optional: without an account, everything stays local.
+- **Cloud.** Sign in to keep workspaces the same on this computer and at [mcpdraw.pages.dev](https://mcpdraw.pages.dev), where several people can edit one document at once. A local workspace can move to the cloud, and one from the cloud can stay only on this computer. It is optional: without an account, everything stays local.
 - **Sidebar heights.** Drag the line between workspaces and files, or between pages and layers. Each part scrolls on its own.
 - **Quick clicks.** Clicking several times in a row on a board goes one level deeper each time, however fast you click.
 - **AI apps** can list, open, make and rename workspaces.
@@ -49,9 +54,9 @@ Openpleat is an editor for Markdown, HTML and edgeless boards, with a built-in M
 - **AI apps.** Clear steps for connecting Claude Code, Cursor and others. AI apps now get a guide for building well-structured boards. Copy for AI puts what you have selected into words you can paste into a chat.
 - **Large boards** stay smooth when you zoom out or drag.
 
-Boards with one page still open in older versions of Openpleat. Once a board has several pages, it needs 0.4.0 or later.
+Boards with one page still open in older versions. Once a board has several pages, it needs 0.4.0 or later.
 
-Coming from Openfold? That was the name until 0.3.0. The first time you open Openpleat, it takes over your documents, settings, fonts and connected AI apps. Quit Openfold before that; afterwards you can delete it.
+Coming from Openpleat or Openfold? Those were the names until 0.4.6 and 0.2.0. The first time you open MCPDraw, it takes over your documents, settings, fonts, connected AI apps and sign-in. Quit the old app before that; afterwards you can delete it.
 
 **Which file**
 

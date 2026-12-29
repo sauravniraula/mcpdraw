@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://openpleat.pages.dev/sitemap.xml
+Sitemap: https://mcpdraw.pages.dev/sitemap.xml

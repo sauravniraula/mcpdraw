@@ -1,4 +1,4 @@
-# Openpleat brand
+# MCPDraw brand
 
 ## The idea
 
