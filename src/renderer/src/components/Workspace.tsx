@@ -378,7 +378,7 @@ export function Workspace({ onShare, onInvite }: { onShare?: (path: string) => v
       </div>}
       {drag && <div className={`workspace-ghost ${drag.to || drag.canvas ? '' : 'is-refused'}`} style={{ left: drag.x + 12, top: drag.y + 8 }}>{drag.entry.name}</div>}
       {menu && <Popup {...menu} onClose={closeMenu} />}
-      {spaceAt && space && on && <PopupMenu {...spaceAt} label="Workspace actions" onClose={() => setSpaceAt(null)}>{(pick) => <MenuItems pick={pick} groups={spaceMenu(space, on, () => window.dispatchEvent(new CustomEvent('openpleat:rename-workspace', { detail: space.id })))} />}</PopupMenu>}
+      {spaceAt && space && on && <PopupMenu {...spaceAt} label="Workspace actions" onClose={() => setSpaceAt(null)}>{(pick) => <MenuItems pick={pick} groups={spaceMenu(space, on, () => window.dispatchEvent(new CustomEvent('whitepaper:rename-workspace', { detail: space.id })))} />}</PopupMenu>}
     </aside>
   )
 }

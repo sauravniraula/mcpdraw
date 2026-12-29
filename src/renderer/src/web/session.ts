@@ -65,13 +65,13 @@ const WORDS: Record<string, string | [text: string, field: FieldName]> = {
 /** The data of an answer, or an `AuthFailure`. */
 export async function ask<A extends { data: unknown; error: object | null }>(request: Promise<A>): Promise<NonNullable<A['data']>> {
   let answer: A
-  try { answer = await request } catch { throw new AuthFailure('unreachable', 'Openpleat can’t be reached. Check your connection and try again.') }
+  try { answer = await request } catch { throw new AuthFailure('unreachable', 'Whitepaper can’t be reached. Check your connection and try again.') }
   if (!answer.error) return answer.data as NonNullable<A['data']>
   const { status, code: named, error, message, error_description: described } = answer.error as { status?: number; code?: string; error?: string; message?: string; error_description?: string }
   if (status === 429) throw new AuthFailure('too-many', 'Too many attempts. Wait a minute and try again.')
   const code = named ?? error ?? '', words = WORDS[code]
   // The session has ended while the app was open. The menu then asks to sign in above the open work.
-  if (code === 'UNAUTHORIZED') window.dispatchEvent(new Event('openpleat:signed-out'))
+  if (code === 'UNAUTHORIZED') window.dispatchEvent(new Event('whitepaper:signed-out'))
   if (!words && (!status || status >= 500)) throw new AuthFailure(code, 'Something went wrong on the server. Try again in a moment.')
   const [text, field] = typeof words === 'string' ? [words] : (words ?? [message ?? described ?? 'This did not work. Try again in a moment.'])
   throw new AuthFailure(code, text, field)
@@ -97,7 +97,7 @@ let offered: Promise<CloudConfig> | null = null
 /** What this server can do. Asked once, and again if that failed. */
 export const config = (): Promise<CloudConfig> => (offered ??= call<CloudConfig>('/config').catch((e) => { offered = null; throw e }))
 
-const APPS = 'openpleat-mcp'
+const APPS = 'whitepaper-mcp'
 /** Tells every open tab that an AI app was connected or disconnected. */
 export function appsChanged(): void {
   const channel = new BroadcastChannel(APPS)

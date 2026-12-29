@@ -14,7 +14,7 @@ const WRANGLER = 'node_modules/wrangler/bin/wrangler.js', CONFIG = ['--config', 
 /** The Worker with D1, R2 and rooms in a folder of its own, which stays while it is started again. */
 export class Server {
   readonly url = `http://localhost:${PORT}`
-  private readonly state = mkdtempSync(join(tmpdir(), 'openpleat-cloud-'))
+  private readonly state = mkdtempSync(join(tmpdir(), 'whitepaper-cloud-'))
   private child: ChildProcess | null = null
   private log = ''
 

@@ -1,4 +1,4 @@
-# Openfold architecture guide
+# Whitepaper architecture guide
 
 Tauri 2 (Rust) + React + TypeScript desktop app with three document kinds: Markdown, HTML and an edgeless canvas (`.board`). The same interface runs on the web, with accounts, shared workspaces and live editing, on a Cloudflare Worker. It has a built-in MCP server, so AI apps can do what a person can. There is no Electron code; do not add any.
 
@@ -91,6 +91,7 @@ Cloud service (`cloud/`): one Worker for the page, the API, the rooms and previe
 - File operations of the page reach the library and the folders of local workspaces outside it. Rust takes these from the stored list and looks at the mark each time, never from a path the page sends.
 - A folder is synced only while `sync.json` has its mark. One that became local is never synced or written into again: downloading makes a new folder. Before a workspace is removed from this computer, sync ends, so nothing is deleted in the cloud.
 - `change_workspaces` makes, renames and deletes workspaces for an AI app, in the app and on the web. On the computer deleting is moving to the trash, and what is in the cloud stays there. On the web it is for good, so it needs the exact name and an owner. Uploading a local workspace, another folder for one, and who is in one stay with the person.
+- The app was called Openfold and then Openpleat. `renamed.rs` moves over what they kept. Some things keep the name they were made with, because another one would lock people out or lose what is stored: the salt of passwords, the key of preview links, the client id and keychain entry of the sign-in, the hidden files `.openpleat-sync` and `.openpleat-moving`, and the names and address at Cloudflare.
 - The interface is black, white and neutral grey, without tints. Magenta is only for snapping, and small colours only tell people apart in live editing.
 
 ## Checks
@@ -114,6 +115,6 @@ npx tauri build --debug --no-bundle
 node --test --test-concurrency=1 tests/native/*.test.mjs
 ```
 
-With `npm run dev:cloud` running, `OPENPLEAT_CLOUD_URL=http://localhost:8787 node --test --test-concurrency=1 tests/native/{sync,mcp}.test.mjs` tests the sync of the real app, and AI apps with workspaces of the cloud.
+With `npm run dev:cloud` running, `WHITEPAPER_CLOUD_URL=http://localhost:8787 node --test --test-concurrency=1 tests/native/{sync,mcp}.test.mjs` tests the sync of the real app, and AI apps with workspaces of the cloud.
 
 On a busy machine WebKit sometimes delivers a click in the wrong place, so an e2e test can fail once. Repeat it with `--repeat-each=10` before deciding; do not add retries.

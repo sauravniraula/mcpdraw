@@ -2950,58 +2950,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "openpleat"
-version = "0.4.6"
-dependencies = [
- "base64 0.23.1",
- "block2",
- "futures",
- "getrandom 0.4.4",
- "http-body-util",
- "hyper",
- "hyper-util",
- "jiff",
- "keyring",
- "krilla",
- "krilla-svg",
- "notify-debouncer-mini",
- "objc2",
- "objc2-app-kit",
- "objc2-core-graphics",
- "objc2-foundation",
- "objc2-web-kit",
- "percent-encoding",
- "png 0.17.16",
- "reqwest",
- "resvg",
- "rmcp",
- "rustix",
- "rustybuzz",
- "serde",
- "serde_json",
- "sha2",
- "subtle",
- "tauri",
- "tauri-build",
- "tauri-plugin-autostart",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
- "tauri-plugin-single-instance",
- "tempfile",
- "tokio",
- "tokio-util",
- "trash",
- "ttf-parser",
- "unicode-bidi",
- "unicode-normalization",
- "unicode-segmentation",
- "url",
- "webview2-com",
- "windows",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "openssl"
 version = "0.10.83"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5463,6 +5411,58 @@ name = "weezl"
 version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
+
+[[package]]
+name = "whitepaper"
+version = "0.4.6"
+dependencies = [
+ "base64 0.23.1",
+ "block2",
+ "futures",
+ "getrandom 0.4.4",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "jiff",
+ "keyring",
+ "krilla",
+ "krilla-svg",
+ "notify-debouncer-mini",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "objc2-web-kit",
+ "percent-encoding",
+ "png 0.17.16",
+ "reqwest",
+ "resvg",
+ "rmcp",
+ "rustix",
+ "rustybuzz",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-autostart",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "trash",
+ "ttf-parser",
+ "unicode-bidi",
+ "unicode-normalization",
+ "unicode-segmentation",
+ "url",
+ "webview2-com",
+ "windows",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "winapi"

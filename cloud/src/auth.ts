@@ -164,7 +164,7 @@ function create(env: Env) {
   if (!env.AUTH_SECRET || env.AUTH_SECRET.length < 32) throw new Error('AUTH_SECRET is missing or shorter than 32 characters')
   const mail = canMail(env)
   return betterAuth({
-    appName: 'Openpleat',
+    appName: 'Whitepaper',
     baseURL: env.APP_URL,
     basePath: '/api/auth',
     secret: env.AUTH_SECRET,

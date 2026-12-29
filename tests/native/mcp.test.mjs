@@ -71,7 +71,7 @@ test('an AI app makes, opens, renames and deletes workspaces on this computer', 
   } finally { await app.stop(); rmSync(data, { recursive: true, force: true }) }
 })
 
-test('an AI app makes and renames workspaces of the cloud, and removes them only here', { skip: !SERVER && 'OPENPLEAT_CLOUD_URL is not set', timeout: 300_000 }, async () => {
+test('an AI app makes and renames workspaces of the cloud, and removes them only here', { skip: !SERVER && 'WHITEPAPER_CLOUD_URL is not set', timeout: 300_000 }, async () => {
   const maya = await person('Maya'), data = scratch(), library = join(data, NAME), app = await App.start({ data })
   const cloud = async () => (await (await maya.ask('GET', '/api/v1/me')).json()).workspaces.map((w) => w.name).sort()
   try {

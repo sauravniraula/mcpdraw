@@ -395,17 +395,17 @@ test('starts at login without a window', { timeout: 240_000 }, async () => {
   } finally { await app.stop(); rmSync(data, { recursive: true, force: true }) }
 })
 
-native('takes over what the app kept under its old name', (dir) => {
-  const old = join(dir, 'com.sauravniraula.openfold')
-  mkdirSync(join(old, 'Openfold/Plans'), { recursive: true })
-  const plan = put(join(old, 'Openfold/Plans'), 'plan.md', '# Plan')
+for (const [name, id] of [['Openpleat', 'com.sauravniraula.openpleat'], ['Openfold', 'com.sauravniraula.openfold']]) native(`takes over what the app kept as ${name}`, (dir) => {
+  const old = join(dir, id)
+  mkdirSync(join(old, name, 'Plans'), { recursive: true })
+  const plan = put(join(old, name, 'Plans'), 'plan.md', '# Plan')
   put(old, 'library.json', '{"path":null}')
   put(old, 'recent.json', JSON.stringify([{ path: plan, opened: Date.now() }]))
-  return { home: dir, data: join(dir, 'com.sauravniraula.openpleat') }
+  return { home: dir, data: join(dir, 'com.sauravniraula.whitepaper') }
 }, async (app) => {
   await until('the folder', () => app.eval(`!!document.querySelector('.workspace-row[aria-label="Plans"]')`))
   const plan = join(app.data, NAME, 'Plans/plan.md')
   assert.equal(read(plan), '# Plan')
-  assert.ok(!existsSync(join(app.data, '../com.sauravniraula.openfold')))
+  assert.ok(!existsSync(join(app.data, '..', id)))
   assert.deepEqual((await app.run('return window.api.recentFiles()')).map((r) => r.path), [plan])
 })

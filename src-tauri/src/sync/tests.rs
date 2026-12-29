@@ -2028,7 +2028,7 @@ struct Disk {
 impl Disk {
     fn new(dir: &Path) -> Disk {
         let disk = Disk { image: dir.join("disk.dmg"), at: dir.join("Disk") };
-        Disk::run(&["create", "-size", "12m", "-fs", "HFS+", "-volname", "Openpleat test", "-quiet", disk.image.to_str().unwrap()]);
+        Disk::run(&["create", "-size", "12m", "-fs", "HFS+", "-volname", "Whitepaper test", "-quiet", disk.image.to_str().unwrap()]);
         disk.connect();
         disk
     }

@@ -12,7 +12,7 @@ import { ask, auth, AuthFailure, changePassword, deleteWith, go, MIN_PASSWORD, r
 export function deviceName(agent: string | null | undefined): string {
   const s = agent ?? ''
   const system = /iPhone|iPad/.test(s) ? 'iPhone or iPad' : /Android/.test(s) ? 'Android' : /Mac/i.test(s) ? 'Mac' : /Windows/i.test(s) ? 'Windows' : /Linux/i.test(s) ? 'Linux' : null
-  const program = /openpleat/i.test(s) ? 'Openpleat app' : /Edg/.test(s) ? 'Edge' : /OPR\//.test(s) ? 'Opera' : /Firefox|FxiOS/.test(s) ? 'Firefox' : /Chrome|CriOS/.test(s) ? 'Chrome' : /Safari/.test(s) ? 'Safari' : null
+  const program = /whitepaper|openpleat/i.test(s) ? 'Whitepaper app' : /Edg/.test(s) ? 'Edge' : /OPR\//.test(s) ? 'Opera' : /Firefox|FxiOS/.test(s) ? 'Firefox' : /Chrome|CriOS/.test(s) ? 'Chrome' : /Safari/.test(s) ? 'Safari' : null
   return program && system ? `${program} on ${system}` : (program ?? system ?? 'Unknown device')
 }
 

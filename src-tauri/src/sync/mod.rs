@@ -718,17 +718,17 @@ pub fn start(app: &AppHandle) {
         visible: Box::new(move || window.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))),
         data: data.clone(),
     };
-    let core = Core::new(host, client::server(), place(app, &data));
+    let core = Core::new(host, client::server(), place(&data));
     app.manage(Syncing(core.clone()));
     tauri::async_runtime::spawn(core.live());
 }
 
-fn place(app: &AppHandle, data: &Path) -> Place {
+fn place(data: &Path) -> Place {
     #[cfg(debug_assertions)]
-    if std::env::var_os("OPENPLEAT_DATA_DIR").is_some() {
+    if std::env::var_os("WHITEPAPER_DATA_DIR").is_some() {
         return Place::File(data.join("session"));
     }
-    Place::Keychain { service: app.config().identifier.clone(), file: data.join("session") }
+    Place::Keychain { service: session::SERVICE, file: data.join("session") }
 }
 
 /// Tests have a trash of their own.

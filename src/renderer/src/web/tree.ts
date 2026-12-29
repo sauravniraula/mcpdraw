@@ -164,7 +164,7 @@ export function openTree(workspace: string, root: string): Tree {
       } catch (e) {
         failures++
         // Perhaps the person is no longer in it. Whoever keeps the list of workspaces finds out.
-        if (e instanceof CloudFailure && (e.code === 'not-found' || e.code === 'forbidden')) window.dispatchEvent(new Event('openpleat:workspaces'))
+        if (e instanceof CloudFailure && (e.code === 'not-found' || e.code === 'forbidden')) window.dispatchEvent(new Event('whitepaper:workspaces'))
         throw e
       } finally { running = null; plan() }
     })())
