@@ -128,7 +128,7 @@ pub fn make(library: &Path, name: &str, mark: &str) -> Reply<String> {
 
 /// Says that a folder which is there already belongs to a workspace.
 pub fn put_mark(path: &Path, mark: &str) -> Reply<()> {
-    let text = format!("{mark}\nWhitepaper knows by this file which workspace the folder is. Leave it here.\n");
+    let text = format!("{mark}\nOpenpleat knows by this file which workspace the folder is. Leave it here.\n");
     fs::write(path.join(MARK), text).map_err(|e| format!("The folder “{}” could not be used. {}", file_name(path), files::explain(&e)))
 }
 
@@ -169,8 +169,8 @@ fn whole_disk(path: &Path) -> bool {
 
 /// Fails when nothing can be kept in a folder.
 pub fn writable(path: &Path) -> Reply<()> {
-    let probe = path.join(format!(".whitepaper-{}", std::process::id()));
-    fs::write(&probe, "").and_then(|()| fs::remove_file(&probe)).map_err(|e| format!("Whitepaper can’t keep files in “{}”. {}", file_name(path), files::explain(&e)))
+    let probe = path.join(format!(".openpleat-{}", std::process::id()));
+    fs::write(&probe, "").and_then(|()| fs::remove_file(&probe)).map_err(|e| format!("Openpleat can’t keep files in “{}”. {}", file_name(path), files::explain(&e)))
 }
 
 /// What a folder of the person's own choice must keep clear of.
@@ -203,7 +203,7 @@ pub fn check_place(path: &Path, mark: &str, around: &Around) -> Reply<()> {
         }
     }
     if around.data.as_ref().is_some_and(|data| within(path, data) || within(data, path)) {
-        return Err("Whitepaper keeps its own data there. Choose another folder.".into());
+        return Err("Openpleat keeps its own data there. Choose another folder.".into());
     }
     if mark_of(path).is_some_and(|m| m != mark) {
         return Err(format!("“{name}” already belongs to another workspace, maybe of another computer. Choose another folder. If nothing uses it any more, delete the hidden file {MARK} in it."));

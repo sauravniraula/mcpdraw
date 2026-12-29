@@ -67,7 +67,7 @@ export function AppsPart({ onConnect }: { onConnect: () => void }) {
       <div className="part-head small"><h3 id="apps-title">Connected AI apps</h3>{!!list?.length && <button type="button" className="button" onClick={onConnect}><Plus size={14} />Connect an app</button>}</div>
       {problem && !list && <p className="form-error" role="alert">{problem}</p>}
       {!list && !problem && <p>Loading…</p>}
-      {list && (list.length ? <><Rows apps={list} /><p>An app works through a browser tab in which you have Whitepaper open.</p></> : <ConnectSteps />)}
+      {list && (list.length ? <><Rows apps={list} /><p>An app works through a browser tab in which you have Openpleat open.</p></> : <ConnectSteps />)}
     </section>
   )
 }

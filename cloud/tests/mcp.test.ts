@@ -84,7 +84,7 @@ describe('the protocol', () => {
     for (const [asked, given] of [['2025-11-25', '2025-11-25'], ['2025-06-18', '2025-06-18'], ['2025-03-26', '2025-03-26'], ['2024-11-05', '2024-11-05'], ['1999-01-01', '2025-11-25'], [MODERN, '2025-11-25'], ['3000-01-01', '2025-11-25']]) {
       const { result } = await ask(app.access_token, 'initialize', { protocolVersion: asked, capabilities: {}, clientInfo: { name: 'test', version: '1' } })
       expect([asked, result.protocolVersion]).toEqual([asked, given])
-      expect(result).toMatchObject({ serverInfo: { name: 'whitepaper', title: 'Whitepaper' }, capabilities: { tools: {}, prompts: {}, resources: {} }, instructions: INSTRUCTIONS })
+      expect(result).toMatchObject({ serverInfo: { name: 'openpleat', title: 'Openpleat' }, capabilities: { tools: {}, prompts: {}, resources: {} }, instructions: INSTRUCTIONS })
     }
     expect((await ask(app.access_token, 'initialize', {})).error!.code).toBe(-32602)
     const ready = await raw(app.access_token, JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), { 'mcp-protocol-version': '2025-11-25' })
@@ -102,7 +102,7 @@ describe('the protocol', () => {
       return { status: res.status, ...await res.json<Reply>() }
     }
     const found = await modern('server/discover')
-    expect(found.result).toMatchObject({ resultType: 'complete', supportedVersions: [MODERN, '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'], capabilities: { tools: {} }, ttlMs: 0, cacheScope: 'private', _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'whitepaper' } } })
+    expect(found.result).toMatchObject({ resultType: 'complete', supportedVersions: [MODERN, '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'], capabilities: { tools: {} }, ttlMs: 0, cacheScope: 'private', _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'openpleat' } } })
     expect((await modern('tools/list')).result).toMatchObject({ resultType: 'complete', ttlMs: 0, cacheScope: 'private' })
     expect((await modern('tools/call', { name: 'see', arguments: { a: 1 } }, { 'mcp-name': 'see' })).result).toMatchObject({ resultType: 'complete', isError: false, content: [{ type: 'text', text: '{"a":1}' }] })
     expect((await modern('tools/call', { name: 'see' }, { 'mcp-name': `=?base64?${btoa('see')}?=` })).status).toBe(200)
@@ -156,7 +156,7 @@ describe('the protocol', () => {
     expect((await get({})).error).toMatchObject({ code: -32603, message: expect.stringContaining(`${APP}/app`) })
     await openTab(ada, (c) => ({ result: `# Guide of ${c.args.topic}` }))
     const wish = (await get({ request: ' A sign-up flow ' })).result.messages[0]
-    expect([wish.role, wish.content.text]).toEqual(['user', '# Guide of all\n\n---\n\nFollow this guide and make this in Whitepaper:\n\nA sign-up flow'])
+    expect([wish.role, wish.content.text]).toEqual(['user', '# Guide of all\n\n---\n\nFollow this guide and make this in Openpleat:\n\nA sign-up flow'])
     expect((await get(undefined)).result.messages[0].content.text).toContain('what I ask you')
     const { skills } = (await ask(app.access_token, 'skills/list')).result
     expect(skills).toEqual([{ uri: SKILL, frontmatter: { name: SKILL_NAME, description: ABOUT }, resources: 'dynamic' }])
@@ -254,7 +254,7 @@ describe('tabs', () => {
   })
 
   it('are named when there is none', async () => {
-    const ada = await person(), app = await connect(ada), none = { text: `Whitepaper is not open in a browser. Ask the person to open ${APP}/app and try again.`, isError: true }
+    const ada = await person(), app = await connect(ada), none = { text: `Openpleat is not open in a browser. Ask the person to open ${APP}/app and try again.`, isError: true }
     await prepare(ada)
     expect(await call(app.access_token, 'see')).toEqual(none)
     // One that has not said hello is not ready.

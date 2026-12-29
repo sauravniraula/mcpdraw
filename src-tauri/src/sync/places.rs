@@ -228,7 +228,7 @@ pub async fn spaces_change_folder(app: AppHandle, window: WebviewWindow, sync: S
         Look::New { from: Some(from), files: true, full } => {
             let title = if default { format!("Move the files of “{name}” back to your library?") } else { format!("Move the files of “{name}” to “{new}”?") };
             let beside = if full { " Something is in the new folder already. Files that move there are beside it, and nothing is replaced." } else { "" };
-            let text = format!("Whitepaper will show what is in the new folder. If you leave your files, they stay in {}.{beside}", from.display());
+            let text = format!("Openpleat will show what is in the new folder. If you leave your files, they stay in {}.{beside}", from.display());
             match ask(&app, title, &text, "Move Files", Some("Leave Files")) {
                 "Move Files" => true,
                 "Leave Files" => false,

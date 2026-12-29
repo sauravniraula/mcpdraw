@@ -191,7 +191,7 @@ export async function newSpace() {
   if (useWorkspace.getState().collapsed) toggleSidebar()
   const { id } = await createLocal()
   await choose(id)
-  window.dispatchEvent(new CustomEvent('whitepaper:rename-workspace', { detail: id }))
+  window.dispatchEvent(new CustomEvent('openpleat:rename-workspace', { detail: id }))
 }
 
 /** Rust asks. Tabs with unsaved edits stay open without a file, as when a folder goes to the trash. */
