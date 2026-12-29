@@ -1,5 +1,10 @@
 Whitepaper is an editor for Markdown, HTML and edgeless boards, with a built-in MCP server.
 
+**New in 0.5.0**
+
+- **A new name.** Openpleat is now called Whitepaper. Quit Openpleat before you open Whitepaper for the first time: it then takes over your documents, settings, fonts, connected AI apps and sign-in. Afterwards you can delete Openpleat.
+- Your account, your password and the address [openpleat.pages.dev](https://openpleat.pages.dev) stay the same.
+
 **New in 0.4.6**
 
 - **SVG looks right as shapes.** Clips, masks, blurs, shadows and gradients that are off the middle now come along when you paste or convert SVG, and named groups stay together in folders.
