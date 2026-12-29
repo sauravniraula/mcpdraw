@@ -113,7 +113,7 @@ async function tidy(env: Env, workspace: string, files: string[]): Promise<void>
 async function download(url: string, limit: number): Promise<Uint8Array<ArrayBuffer>> {
   const offline = () => fail('unavailable', 'Google Fonts could not be reached. Try again in a moment.')
   // Without a known browser Google answers with .ttf files. No redirects: they could lead anywhere.
-  const res = await fetch(url, { redirect: 'manual', headers: { 'user-agent': 'Openpleat' }, signal: AbortSignal.timeout(60_000) }).catch(() => { throw offline() })
+  const res = await fetch(url, { redirect: 'manual', headers: { 'user-agent': 'Whitepaper' }, signal: AbortSignal.timeout(60_000) }).catch(() => { throw offline() })
   if (!res.ok) throw fail('unavailable', `Google Fonts answered with an error (${res.status}).`)
   if (Number(res.headers.get('content-length')) > limit) throw fail('too-large', 'The download is too large.')
   const chunks: Uint8Array[] = []

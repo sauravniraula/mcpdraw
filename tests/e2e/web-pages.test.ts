@@ -49,7 +49,7 @@ class Cloud {
 
 const test = base.extend<{ cloud: Cloud }, { site: string }>({
   site: [async ({}, use) => {
-    const dir = mkdtempSync(join(tmpdir(), 'openpleat-web-'))
+    const dir = mkdtempSync(join(tmpdir(), 'whitepaper-web-'))
     execFileSync(process.execPath, ['node_modules/vite/bin/vite.js', 'build', '--logLevel', 'error', '--outDir', dir], { env: { ...process.env, VITE_TARGET: 'web' } })
     // The rule for every path, as Cloudflare reads it.
     const rule = /^\/\*\n((?: {2}.+\n)+)/m.exec(readFileSync(join(dir, '_headers'), 'utf8'))![1]
@@ -144,7 +144,7 @@ test('offers only what the server can do', async ({ cloud, page }) => {
 test('leads to the start page from every page before the app', async ({ cloud, page }) => {
   for (const path of ['/sign-in', '/sign-up', '/reset', '/device', '/invite/x']) {
     await cloud.goto(path)
-    await expect(page.getByRole('link', { name: 'Openpleat, start page' })).toHaveAttribute('href', '/')
+    await expect(page.getByRole('link', { name: 'Whitepaper, start page' })).toHaveAttribute('href', '/')
   }
 })
 
@@ -152,7 +152,7 @@ test('offers only Google where there are no passwords', async ({ cloud, page }) 
   cloud.config = { google: true, password: false, email: false }
   for (const path of ['/sign-in', '/sign-up', '/reset']) {
     await cloud.goto(path)
-    await expect(heading(page, 'Sign in to Openpleat')).toBeVisible()
+    await expect(heading(page, 'Sign in to Whitepaper')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible()
     await expect(page.getByRole('link', { name: 'Privacy' })).toHaveAttribute('href', '/privacy')
     await expect(page.getByLabel('Password')).toHaveCount(0)
@@ -286,7 +286,7 @@ test('a computer is connected only by a deliberate click', async ({ cloud, page 
   expect(cloud.calls).toEqual([])
   await allow.click()
   await expect(heading(page, 'This computer is connected')).toBeVisible()
-  await expect(page.getByText('Go back to Openpleat on your computer')).toBeVisible()
+  await expect(page.getByText('Go back to Whitepaper on your computer')).toBeVisible()
   expect(cloud.sent('/device/approve')).toEqual([{ userCode: 'BCDF2345' }])
   expect(asked).toEqual(['BCDF2345'])
 
@@ -321,7 +321,7 @@ test('an AI app is connected only by a deliberate click, to the workspaces that 
   await page.getByLabel('Email').fill('mira@example.com')
   await page.getByLabel('Password').fill('long enough now')
   await page.keyboard.press('Enter')
-  await expect(heading(page, 'Allow this app to use Openpleat?')).toBeVisible()
+  await expect(heading(page, 'Allow this app to use Whitepaper?')).toBeVisible()
   expect(cloud.at()).toBe(ASK)
   expect(asked).toBe(ASK)
   const facts = page.locator('.facts')
@@ -378,7 +378,7 @@ test('an AI app is connected only by a deliberate click, to the workspaces that 
   await shot(page, 'connect-done')
   await expect.poll(() => back).toEqual(['http://127.0.0.1:5123/callback?code=c1&state=a%2Bb'])
   expect(cloud.sent('/mcp/decide')).toEqual([{ query: ASK.slice('/connect?'.length), allow: true, workspaces: ['w1'], access: 'read' }])
-  await expect(page.getByRole('link', { name: 'Open Openpleat' })).toHaveAttribute('href', '/w/w1')
+  await expect(page.getByRole('link', { name: 'Open Whitepaper' })).toHaveAttribute('href', '/w/w1')
   await expect(page.getByRole('link', { name: 'go back to it' })).toHaveAttribute('href', 'http://127.0.0.1:5123/callback?code=c1&state=a%2Bb')
 })
 
@@ -401,10 +401,10 @@ test('an AI app is denied, and a website gets its answer', async ({ cloud, page 
   cloud.on['/mcp/decide'] = () => refused('too-many', 'You can have at most 20 connected apps. Disconnect one first.', 429)
   await page.getByRole('button', { name: 'Allow', exact: true }).click()
   await expect(page.getByRole('alert')).toHaveText('You can have at most 20 connected apps. Disconnect one first.')
-  cloud.on['/mcp/decide'] = () => refused('not-found', 'Openpleat does not know this app.', 404)
+  cloud.on['/mcp/decide'] = () => refused('not-found', 'Whitepaper does not know this app.', 404)
   await page.getByRole('button', { name: 'Allow', exact: true }).click()
   await expect(heading(page, 'This request does not work')).toBeVisible()
-  await expect(page.getByText('Openpleat does not know this app. Nothing was allowed.')).toBeVisible()
+  await expect(page.getByText('Whitepaper does not know this app. Nothing was allowed.')).toBeVisible()
 
   // An address that runs something is never opened, whoever sent it.
   await cloud.goto(site)
@@ -425,14 +425,14 @@ test('a request that is not valid, and a server that is away, say so', async ({ 
   cloud.on['/mcp/request'] = () => refused('bad-request', 'The app did not say who it is.')
   await cloud.goto('/connect')
   await expect(heading(page, 'This request does not work')).toBeVisible()
-  await expect(page.getByText('It is not complete, or it asks for something that Openpleat does not know. Nothing was allowed.')).toBeVisible()
+  await expect(page.getByText('It is not complete, or it asks for something that Whitepaper does not know. Nothing was allowed.')).toBeVisible()
   await expect(page.getByRole('button', { name: /allow/i })).toHaveCount(0)
   cloud.on['/mcp/request'] = () => refused('unavailable', 'The server had a problem.', 503)
   await cloud.goto('/connect')
-  await expect(heading(page, 'Openpleat could not be loaded')).toBeVisible()
+  await expect(heading(page, 'Whitepaper could not be loaded')).toBeVisible()
   cloud.on['/mcp/request'] = () => ({ json: { name: 'Claude', host: 'claude.ai', local: false } })
   await page.getByRole('button', { name: 'Try again' }).click()
-  await expect(heading(page, 'Allow this app to use Openpleat?')).toBeVisible()
+  await expect(heading(page, 'Allow this app to use Whitepaper?')).toBeVisible()
   // Another account comes back to the same request.
   cloud.on['/sign-out'] = () => { cloud.me = null; return { json: { success: true } } }
   await cloud.goto(ASK)
@@ -544,7 +544,7 @@ test('says when no mail was sent, and shows others only what they may do', async
   cloud.on['/organization/invite-member'] = () => ({ json: { id: 'i2' } })
   await dialog.getByLabel('Email').fill('lee@example.com')
   await dialog.getByRole('button', { name: 'Invite' }).click()
-  await expect(dialog.locator('.invited')).toContainText('yourself, because Openpleat sends no mail.')
+  await expect(dialog.locator('.invited')).toContainText('yourself, because Whitepaper sends no mail.')
   dialog = await openPeople(cloud, 'viewer')
   await expect(dialog.getByRole('button', { name: 'Invite' })).toHaveCount(0)
   await expect(dialog.getByRole('button', { name: /Remove/ })).toHaveCount(0)
@@ -588,8 +588,8 @@ test('the account: name, password, Google and devices', async ({ cloud }) => {
 
   await dialog.getByRole('button', { name: 'Disconnect Google' }).click()
   await expect.poll(() => cloud.sent('/unlink-account')).toEqual([{ accountId: 'a-google' }])
-  await expect(dialog.getByRole('listitem')).toHaveText([/Safari on Mac.*This browser/, /Openpleat app on Mac.*3 hours ago/])
-  await dialog.getByRole('button', { name: 'Sign out Openpleat app on Mac' }).click()
+  await expect(dialog.getByRole('listitem')).toHaveText([/Safari on Mac.*This browser/, /Whitepaper app on Mac.*3 hours ago/])
+  await dialog.getByRole('button', { name: 'Sign out Whitepaper app on Mac' }).click()
   await expect.poll(() => cloud.sent('/revoke-session')).toEqual([{ token: 't-s2' }])
 })
 
@@ -618,10 +618,10 @@ test('the account lists AI apps, disconnects them at once, and says how to conne
   await apps.getByRole('button', { name: 'Connect an app' }).click()
   const steps = page.getByRole('dialog', { name: 'Connect an AI app' }), code = steps.locator('.block code')
   await expect(code.first()).toHaveText(`${cloud.url}/mcp`)
-  await expect(code.last()).toHaveText(new RegExp(`claude mcp add --scope user .*--transport http .*openpleat ${cloud.url}/mcp`, 's'))
+  await expect(code.last()).toHaveText(new RegExp(`claude mcp add --scope user .*--transport http .*whitepaper ${cloud.url}/mcp`, 's'))
   await shot(page, 'apps-steps')
   await steps.getByRole('button', { name: 'Cursor' }).click()
-  expect(JSON.parse(await code.last().innerText())).toEqual({ mcpServers: { openpleat: { url: `${cloud.url}/mcp` } } })
+  expect(JSON.parse(await code.last().innerText())).toEqual({ mcpServers: { whitepaper: { url: `${cloud.url}/mcp` } } })
   await steps.getByRole('button', { name: 'Back' }).click()
   cloud.on['/mcp/apps/g1'] = () => { list = []; return { json: null } }
   await apps.getByRole('button', { name: /^Disconnect Claude/ }).click()
@@ -670,7 +670,7 @@ test('a session that ends asks to sign in above the open work', async ({ cloud, 
   cloud.files = [{ id: 'f1', workspace: 'w1', parent: null, name: 'Plan.md', kind: 'markdown', size: 7, version: 'v1', seq: 1, updated: Date.now(), updatedBy: 'u1', deleted: false }]
   await cloud.goto('/w/w1/f/f1')
   await expect(page.getByRole('tab', { name: 'Plan.md' })).toBeVisible()
-  await page.evaluate(() => window.dispatchEvent(new Event('openpleat:signed-out')))
+  await page.evaluate(() => window.dispatchEvent(new Event('whitepaper:signed-out')))
   const dialog = page.getByRole('dialog', { name: 'Sign in again' })
   await expect(dialog.getByLabel('Email')).toHaveValue('mira@example.com')
   await expect(dialog.getByLabel('Password')).toBeFocused()
@@ -731,7 +731,7 @@ test('makes a workspace and signs out', async ({ cloud, page }) => {
 test('says when the server can’t be reached', async ({ cloud, page }) => {
   cloud.on['/config'] = () => ({ status: 503, json: { error: { code: 'unavailable', message: 'Something went wrong on the server.' } } })
   await cloud.goto('/')
-  await expect(heading(page, 'Openpleat could not be loaded')).toBeVisible()
+  await expect(heading(page, 'Whitepaper could not be loaded')).toBeVisible()
   delete cloud.on['/config']
   await page.getByRole('button', { name: 'Try again' }).click()
   await expect(heading(page, 'Sign in')).toBeVisible()
@@ -750,7 +750,7 @@ test('pages fit a narrow screen in both themes', async ({ cloud, page }) => {
     }
     cloud.me = person()
     await cloud.goto(ASK)
-    await expect(heading(page, 'Allow this app to use Openpleat?')).toBeVisible()
+    await expect(heading(page, 'Allow this app to use Whitepaper?')).toBeVisible()
     expect(await page.locator('.gate').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true)
     await shot(page, `connect-narrow-${scheme}`)
     cloud.me = null

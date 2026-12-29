@@ -19,7 +19,7 @@ const ask = (app: Harness) => app.page.getByRole('alertdialog', { name: `Allow t
 
 const block = (dialog: Locator) => dialog.locator('.block code')
 const clients = [{ id: 'a', name: '<b>Claude</b>', lastUsed: Date.now() - 3 * 3_600_000 }, { id: 'b', name: 'Cursor', lastUsed: null }]
-const TAKEN = 'Port 23847 is already in use. Another program has it. Close that program and try again, or give Openpleat another port.'
+const TAKEN = 'Port 23847 is already in use. Another program has it. Close that program and try again, or give Whitepaper another port.'
 
 test('turning the server on shows how to connect', async ({ app }) => {
   await stubClipboard(app)
@@ -30,16 +30,16 @@ test('turning the server on shows how to connect', async ({ app }) => {
   await dialog.getByRole('button', { name: 'Turn on' }).click()
   await expect(dialog).toContainText('Running on this computer')
   await expect(dialog.getByRole('heading', { name: 'Connect your first app' })).toBeVisible()
-  await expect(block(dialog)).toHaveText('claude mcp add --scope user \\\n  --transport http \\\n  openpleat http://127.0.0.1:23847/mcp')
+  await expect(block(dialog)).toHaveText('claude mcp add --scope user \\\n  --transport http \\\n  whitepaper http://127.0.0.1:23847/mcp')
   await dialog.getByRole('button', { name: 'Copy', exact: true }).click()
   await expect(dialog.getByRole('button', { name: 'Copied' })).toBeVisible()
   expect(await copied(app)).toBe(`claude mcp add --scope user --transport http ${APP_NAME.toLowerCase()} http://127.0.0.1:23847/mcp`)
   // The browser only opens once the person starts the sign-in, so each app says where.
-  await expect(dialog.getByRole('listitem').nth(1)).toHaveText('In Claude Code, run /mcp, pick openpleat and choose Authenticate.')
+  await expect(dialog.getByRole('listitem').nth(1)).toHaveText('In Claude Code, run /mcp, pick whitepaper and choose Authenticate.')
   // The whole command can be read without scrolling.
   expect(await block(dialog).evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true)
   await dialog.getByRole('button', { name: 'Cursor' }).click()
-  await expect(dialog.getByRole('listitem').nth(1)).toHaveText('In Cursor, open Customize, then MCPs, and click Sign In on openpleat.')
+  await expect(dialog.getByRole('listitem').nth(1)).toHaveText('In Cursor, open Customize, then MCPs, and click Sign In on whitepaper.')
   await dialog.getByRole('button', { name: 'Copy', exact: true }).click()
   await expect.poll(async () => { try { return JSON.parse(await copied(app)) } catch { return null } }).toEqual({ mcpServers: { [APP_NAME.toLowerCase()]: { url: 'http://127.0.0.1:23847/mcp' } } })
   await dialog.getByRole('button', { name: 'Another app' }).click()
@@ -68,7 +68,7 @@ test('a taken port is explained and can be changed', async ({ app }) => {
   await expect(dialog).toContainText('Not running')
   const alert = dialog.getByRole('alert')
   await expect(alert.locator('strong')).toHaveText('Port 23847 is already in use')
-  await expect(alert.locator('p')).toHaveText('Another program has it. Close that program and try again, or give Openpleat another port.')
+  await expect(alert.locator('p')).toHaveText('Another program has it. Close that program and try again, or give Whitepaper another port.')
   await expect(block(dialog)).toHaveCount(0)
   const port = dialog.getByLabel('Use port')
   await expect(port).toHaveValue('23848')

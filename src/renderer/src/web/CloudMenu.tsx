@@ -43,7 +43,7 @@ function SignedOut({ me, offer, onBack }: { me: Me; offer: CloudConfig; onBack: 
     // What is open belongs to the first account, and saving it as another one would fail.
     if (now.user.id !== me.user.id) return setOther(true)
     // Whatever gave up when the session ended can go on.
-    window.dispatchEvent(new Event('openpleat:signed-in'))
+    window.dispatchEvent(new Event('whitepaper:signed-in'))
     onBack()
   }
   // Google and other ways to sign in need a page, so they get a tab of their own and this one notices the result.
@@ -72,10 +72,10 @@ export function CloudMenu({ me, offer, account }: { me: Me; offer: CloudConfig; 
   useEffect(() => {
     const ended = () => setSignedOut(true)
     const people = () => setDialog({ what: 'people', id: useSpaces.getState().open! }), apps = () => setDialog({ what: 'apps' })
-    window.addEventListener('openpleat:signed-out', ended)
-    window.addEventListener('openpleat:people', people)
-    window.addEventListener('openpleat:apps', apps)
-    return () => { window.removeEventListener('openpleat:signed-out', ended); window.removeEventListener('openpleat:people', people); window.removeEventListener('openpleat:apps', apps) }
+    window.addEventListener('whitepaper:signed-out', ended)
+    window.addEventListener('whitepaper:people', people)
+    window.addEventListener('whitepaper:apps', apps)
+    return () => { window.removeEventListener('whitepaper:signed-out', ended); window.removeEventListener('whitepaper:people', people); window.removeEventListener('whitepaper:apps', apps) }
   }, [])
   // The address names the document in front, so it can be bookmarked and sent to someone.
   const path = useDocs((s) => s.docs.find((d) => d.id === s.active)?.path ?? null)

@@ -9,7 +9,7 @@ export const SKILL_NAME = 'design-board'
 export const ABOUT = 'Use when designing screens, flows or diagrams on a board. Pages, frames, folders, variables, auto layout and components.'
 
 /** Read before anything else. Some apps cut it after 2000 characters. Only the first paragraph differs from the desktop app. */
-export const INSTRUCTIONS = `Controls the workspaces of Openpleat that the person chose, in their open browser tab: Markdown, HTML and canvas documents (boards). The person sees every change as it happens. get_status lists the workspaces, and you can use several at once: a path starts with the one it is in. Do not copy between them unless asked. Without an open tab the tools give the address to open; ask the person to do that.
+export const INSTRUCTIONS = `Controls the workspaces of Whitepaper that the person chose, in their open browser tab: Markdown, HTML and canvas documents (boards). The person sees every change as it happens. get_status lists the workspaces, and you can use several at once: a path starts with the one it is in. Do not copy between them unless asked. Without an open tab the tools give the address to open; ask the person to do that.
 
 Before you change a board:
 - Call get_status, then get_board. Reuse the pages, variables and components that are there. A board with its own system keeps it: follow it and do not bring another.

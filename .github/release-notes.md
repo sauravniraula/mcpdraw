@@ -1,4 +1,9 @@
-Openpleat is an editor for Markdown, HTML and edgeless boards, with a built-in MCP server.
+Whitepaper is an editor for Markdown, HTML and edgeless boards, with a built-in MCP server.
+
+**New in 0.5.0**
+
+- **A new name.** Openpleat is now called Whitepaper. Quit Openpleat before you open Whitepaper for the first time: it then takes over your documents, settings, fonts, connected AI apps and sign-in. Afterwards you can delete Openpleat.
+- Your account, your password and the address [openpleat.pages.dev](https://openpleat.pages.dev) stay the same.
 
 **New in 0.4.6**
 
@@ -49,9 +54,9 @@ Openpleat is an editor for Markdown, HTML and edgeless boards, with a built-in M
 - **AI apps.** Clear steps for connecting Claude Code, Cursor and others. AI apps now get a guide for building well-structured boards. Copy for AI puts what you have selected into words you can paste into a chat.
 - **Large boards** stay smooth when you zoom out or drag.
 
-Boards with one page still open in older versions of Openpleat. Once a board has several pages, it needs 0.4.0 or later.
+Boards with one page still open in older versions. Once a board has several pages, it needs 0.4.0 or later.
 
-Coming from Openfold? That was the name until 0.3.0. The first time you open Openpleat, it takes over your documents, settings, fonts and connected AI apps. Quit Openfold before that; afterwards you can delete it.
+Coming from Openpleat or Openfold? Those were the names until 0.4.6 and 0.2.0. The first time you open Whitepaper, it takes over your documents, settings, fonts, connected AI apps and sign-in. Quit the old app before that; afterwards you can delete it.
 
 **Which file**
 

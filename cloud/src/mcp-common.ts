@@ -3,7 +3,7 @@ import { sha256 } from './store'
 
 /** What oauth.ts, mcp.ts and hub.ts share. See docs/cloud/MCP.md. */
 
-export const APP = 'Openpleat'
+export const APP = 'Whitepaper'
 /** Room for documents and pictures. A WebSocket of Cloudflare takes 32 MiB at once. */
 export const MAX_MESSAGE = 16 * 1024 * 1024
 

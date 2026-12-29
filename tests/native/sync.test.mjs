@@ -1,5 +1,5 @@
 // The sync of the real app with a real server, which has to run already: see cloud/README.md.
-// OPENPLEAT_CLOUD_URL=http://localhost:8787 node --test tests/native/sync.test.mjs
+// WHITEPAPER_CLOUD_URL=http://localhost:8787 node --test tests/native/sync.test.mjs
 // The browser is played by this test. The session is in a file of the test and not in the keychain.
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -11,7 +11,7 @@ const NAME = JSON.parse(readFileSync(new URL('../../src-tauri/tauri.conf.json', 
 
 const everything = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name))
 
-test('signs in through the browser and syncs both ways', { skip: !SERVER && 'OPENPLEAT_CLOUD_URL is not set', timeout: 300_000 }, async () => {
+test('signs in through the browser and syncs both ways', { skip: !SERVER && 'WHITEPAPER_CLOUD_URL is not set', timeout: 300_000 }, async () => {
   const maya = await person('Maya'), data = scratch()
   mkdirSync(join(data, 'Library'), { recursive: true })
   await maya.add('From the web.md', '# Web')
@@ -62,7 +62,7 @@ test('signs in through the browser and syncs both ways', { skip: !SERVER && 'OPE
   } finally { await app.stop(); rmSync(data, { recursive: true, force: true }) }
 })
 
-test('makes, converts, downloads and removes workspaces of the cloud', { skip: !SERVER && 'OPENPLEAT_CLOUD_URL is not set', timeout: 300_000 }, async () => {
+test('makes, converts, downloads and removes workspaces of the cloud', { skip: !SERVER && 'WHITEPAPER_CLOUD_URL is not set', timeout: 300_000 }, async () => {
   const maya = await person('Maya'), data = scratch(), library = join(data, NAME)
   const app = await App.start({ data })
   const spaces = () => app.run('return window.api.spaces.list()'), short = (all) => all.map((s) => `${s.name}${s.kind === 'local' ? '' : s.away ? ' (away)' : ' (cloud)'}`)

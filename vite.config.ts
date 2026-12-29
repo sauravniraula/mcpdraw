@@ -1,7 +1,7 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
-const port = Number(process.env.OPENPLEAT_PORT ?? 5317)
+const port = Number(process.env.WHITEPAPER_PORT ?? 5317)
 /** `VITE_TARGET=web` builds the page that `cloud/` serves. Everything else is the interface of the desktop app. */
 const web = process.env.VITE_TARGET === 'web'
 

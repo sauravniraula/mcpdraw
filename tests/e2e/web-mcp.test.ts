@@ -172,7 +172,7 @@ class Cloud {
 
 const test = base.extend<{ cloud: Cloud }, { site: string }>({
   site: [async ({}, use) => {
-    const dir = mkdtempSync(join(tmpdir(), 'openpleat-mcp-'))
+    const dir = mkdtempSync(join(tmpdir(), 'whitepaper-mcp-'))
     for (;;) try {
       execFileSync(process.execPath, ['node_modules/vite/bin/vite.js', 'build', '--logLevel', 'error', '--outDir', dir], { env: { ...process.env, VITE_TARGET: 'web' }, stdio: 'pipe' })
       break
@@ -324,7 +324,7 @@ test('a tab is only connected while an app is', async ({ cloud, page, context })
   // Another tab of the browser connects one, or disconnects it.
   const other = await context.newPage()
   await other.goto(`${cloud.url}/sign-in?error=x`)
-  const tell = () => other.evaluate(() => { const c = new BroadcastChannel('openpleat-mcp'); c.postMessage('changed'); c.close() })
+  const tell = () => other.evaluate(() => { const c = new BroadcastChannel('whitepaper-mcp'); c.postMessage('changed'); c.close() })
   cloud.apps = [app()]
   await tell()
   await expect.poll(() => cloud.tabs.length).toBe(1)
@@ -418,7 +418,7 @@ test('another workspace is chosen without loading the page, and the tabs stay wh
   expect(await same(page)).toBe(true)
   for (const name of ['Plan.md', 'Brief.md']) await page.getByRole('button', { name: `Close ${name}` }).click()
   await expect.poll(() => at(page)).toBe('/w/w2')
-  await expect(page).toHaveTitle('Client work – Openpleat')
+  await expect(page).toHaveTitle('Client work – Whitepaper')
   // The page that is loaded again begins where it was.
   await page.reload()
   await expect(files(page)).toHaveText(['Brief.md'])
@@ -469,7 +469,7 @@ test('someone who is taken out of a workspace keeps what was not saved', async (
   await page.keyboard.type(' precious')
   await expect(page.getByLabel('Unsaved changes')).toHaveCount(1)
   cloud.remove()
-  await page.evaluate(() => window.dispatchEvent(new Event('openpleat:workspaces')))
+  await page.evaluate(() => window.dispatchEvent(new Event('whitepaper:workspaces')))
   await expect(page.getByText('You are no longer in “Client work”.')).toBeVisible({ timeout: 20_000 })
   await expect(page.getByRole('option')).toHaveText(['Studio'])
   await expect(files(page)).toHaveText(['Plan.md'])

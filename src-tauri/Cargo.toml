@@ -1,13 +1,13 @@
 [package]
-name = "openpleat"
-version = "0.4.6"
+name = "whitepaper"
+version = "0.5.0"
 description = "Desktop editor for Markdown, HTML and edgeless canvas documents"
 authors = ["Saurav Niraula"]
 license = "MIT"
 edition = "2021"
 
 [lib]
-name = "openpleat_lib"
+name = "whitepaper_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

@@ -477,7 +477,7 @@ export function openRoom(at: LiveRoom, host: Host, opened: Snap | string, { tell
   const beat = setInterval(() => { if (ws && Date.now() - heardAt > 25_000) check() }, 5000)
   const awake = () => { if (!ws && !large && !over) { tries = 0; connect() } else check() }
   const hide = () => { if (document.visibilityState === 'hidden') hurry(); else awake() }
-  const listeners: [EventTarget, string, () => void][] = [[window, 'online', awake], [window, 'focus', awake], [window, 'offline', check], [window, 'pagehide', hurry], [window, 'openpleat:signed-in', resume], [document, 'visibilitychange', hide]]
+  const listeners: [EventTarget, string, () => void][] = [[window, 'online', awake], [window, 'focus', awake], [window, 'offline', check], [window, 'pagehide', hurry], [window, 'whitepaper:signed-in', resume], [document, 'visibilitychange', hide]]
   for (const [on, name, fn] of listeners) on.addEventListener(name, fn)
   function hurry() {
     if (pushing !== undefined) push()

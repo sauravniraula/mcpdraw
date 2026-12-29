@@ -84,7 +84,7 @@ beforeEach(() => {
 describe('requests', () => {
   it('turns every failure into words', async () => {
     const out = vi.fn()
-    window.addEventListener('openpleat:signed-out', out)
+    window.addEventListener('whitepaper:signed-out', out)
     const answers = [Response.json({ error: { code: 'name-taken', message: 'Taken.' } }, { status: 409 }), new Response('<html>', { status: 502 }), new Response('', { status: 401 }), new Response('<html>', { status: 200 }), new Response(null, { status: 204 })]
     vi.stubGlobal('fetch', async () => answers.shift())
     await expect(call('/x')).rejects.toMatchObject({ code: 'name-taken', message: 'Taken.' })
