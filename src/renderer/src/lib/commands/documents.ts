@@ -253,7 +253,7 @@ export const documentCommands: Command[] = [
     }, { keeps: true, web: { description: 'Makes sure that a document is saved. One that has a path saves itself while it is edited, so this only waits until all of it has arrived, and is an error when it does not. With another path, saves it there and keeps working on that file (save as). A document that was never saved needs a path.' } }),
 
   command<OnBoard & { path: string; overwrite?: boolean; ids?: string[] }>('export_document', 'Writes a document as PDF, PNG, SVG or a self-contained HTML page, chosen by the ending of the path. Of a board it is one page. Cards on it stay live in HTML. Hidden elements are left out.',
-    object({ document: DOCUMENT, page: PAGE, path: absolutePath('File to write, ending in .pdf, .png, .svg or .html.'), overwrite: OVERWRITE, ids: { ...IDS, description: 'For a board: export only these elements or folders. A frame brings what is on it.' } }, ['path']),
+    object({ document: DOCUMENT, page: PAGE, path: absolutePath('File to write, ending in .pdf, .png, .svg or .html.'), overwrite: OVERWRITE, ids: { ...IDS, description: 'For a board: export only these elements or folders. A frame brings what is on it. The file ends at their edges, without the margin of a whole page, and PNG and SVG get a transparent background.' } }, ['path']),
     async (a, scope) => {
       const d = docOf(a.document), format = a.path.toLowerCase().split('.').pop() as ExportFormat
       if (!['pdf', 'png', 'svg', 'html'].includes(format)) throw new Error('path must end in .pdf, .png, .svg or .html.')
@@ -261,7 +261,7 @@ export const documentCommands: Command[] = [
       let data: Uint8Array | string
       if (d.kind === 'canvas') {
         const { els, background, masks } = pageParts(a, a.ids)
-        data = await exportBoard(format, els, background, title, masks, scope.space ?? undefined)
+        data = await exportBoard(format, els, background, title, masks, scope.space ?? undefined, !!a.ids)
       } else {
         onlyBoards(a, 'ids', 'page')
         data = await exportText(format, d.kind, d.text, d.path, await baseOf(d), title, scope.space ?? undefined)

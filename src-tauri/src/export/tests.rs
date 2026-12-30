@@ -80,6 +80,13 @@ fn png_has_the_requested_scale_and_colours() {
 }
 
 #[test]
+fn png_is_filled_to_its_edges() {
+    let map = tiny_skia::Pixmap::decode_png(&to_png(&drawing(100.3, 50.2, r##"<rect width="100.3" height="50.2" fill="#ff0000"/>"##), 2.0).unwrap()).unwrap();
+    assert_eq!((map.width(), map.height()), (201, 100));
+    assert!(map.pixels().iter().all(|p| (p.red(), p.alpha()) == (255, 255)));
+}
+
+#[test]
 fn huge_drawings_are_scaled_to_fit() {
     let svg = drawing(40_000.0, 100.0, r#"<rect width="40000" height="100"/>"#);
     let map = tiny_skia::Pixmap::decode_png(&to_png(&svg, 2.0).unwrap()).unwrap();

@@ -193,11 +193,11 @@ test('masks what is above the lowest element, on screen, for clicks and in every
   await web.goto(`file://${file}`)
   same(await colors(page, `data:image/png;base64,${(await web.screenshot()).toString('base64')}`, SPOTS.map(([x, y]): Spot => [x + 332, y + 32]), 564))
   await web.close()
-  // Exporting only what is masked keeps the mask.
+  // Exporting only what is masked keeps the mask. A selection has no margin, and nothing where the paper was.
   await click(app, 50, 100)
   await click(app, 50, 100)
   await layer(page, 'Rectangle').nth(1).click()
-  same((await inSvg(app, (await app.exportAs('svg')).toString(), [0, 0], SPOTS.slice(0, 2))))
+  expect(await inSvg(app, (await app.exportAs('svg')).toString(), [32, 32], SPOTS.slice(0, 2))).toEqual([RED, '#000000'])
 
   await page.keyboard.press('Escape')
   await click(app, 50, 100)

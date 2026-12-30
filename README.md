@@ -163,7 +163,7 @@ With a tab focused, the arrow keys, Home and End move between tabs and Delete cl
 
 ## Exporting
 
-The Export menu saves the current document as PDF, PNG, SVG or HTML. On a board it exports the selection, or the whole board when nothing is selected, and the menu says which. Hidden elements are left out. The board's background colour is included.
+The Export menu saves the current document as PDF, PNG, SVG or HTML. On a board it exports the selection, or the whole board when nothing is selected, and the menu says which. Hidden elements are left out. A whole board gets a margin and its background colour. A selection ends at its own edges, and as PNG or SVG its background is transparent.
 
 | | PDF | PNG | SVG | HTML |
 | --- | --- | --- | --- | --- |

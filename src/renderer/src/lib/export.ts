@@ -2,12 +2,13 @@ import type { ExportFormat } from '../../../shared/api'
 import { boxFromPoints, center, inkReach, rotate, union } from '../canvas/geometry'
 import { BOLD, DOC_HEADER, type Box, type DocEl, type El } from '../canvas/model'
 import { NO_MASKS, type Masks } from '../canvas/mask'
-import { backdropBlur, effectReach, elementSvg, esc, FONT, measureText, plainSvg, withEffects } from '../canvas/svg'
+import { backdropBlur, effectReach, elementSvg, esc, FONT, lettersOf, measureText, plainSvg, withEffects } from '../canvas/svg'
 import { embeddedFonts, fontsReady } from './fonts'
 import { domToSvg, placeText, plainColor, plainWeight } from './dom-svg'
 import { renderMarkdown } from './markdown'
 import mdCss from './markdown.css?inline'
 
+/** Space around a whole board in a file. A part of one ends where it does. */
 const PAD = 32
 export const DOC_PAD = 20
 const PAGE_WIDTH = 840, PAGE_PAD = 40
@@ -136,13 +137,23 @@ async function docSvg(e: DocEl, id: string, font: string, space?: string): Promi
     `<rect x="0.5" y="0.5" width="${n(Math.max(1, e.w - 1))}" height="${n(Math.max(1, e.h - 1))}" rx="9.5" fill="none" stroke="#d5dae3"/>`
 }
 
-/** Markup of each element with the box it really paints: strokes, arrowheads, titles and overflowing text reach past its own. */
-function drawn(els: El[], font: string): { markup: string; box: Box }[] {
+/** How far strokes that show reach past each side of an element: top, right, bottom and left. */
+function reaches(e: El): number[] {
+  const clear = (color: string) => plainColor(color).alpha === 0
+  const seen = { ...e, ...('stroke' in e && clear(e.stroke) ? { strokeWidth: 0, strokeWidths: undefined } : {}), ...('strokes' in e && e.strokes ? { strokes: e.strokes.filter((s) => !clear(s.color)) } : {}) } as El
+  const widths = 'strokeWidths' in seen ? seen.strokeWidths : undefined
+  return widths ? widths.map((strokeWidth) => inkReach({ ...seen, strokeWidth } as El)) : Array(4).fill(inkReach(seen))
+}
+
+/** Markup of each element with the box it really paints: strokes, arrowheads, titles and overflowing text reach past its own. Letters are only measured for `exact` boxes, because a margin has room for them. */
+function drawn(els: El[], font: string, exact = false): { markup: string; box: Box }[] {
   const markup = els.map((e, i) => (e.type === 'doc' ? '' : plainSvg(e, false, `e${i}`, font === FONT || ('text' in e && !!e.font)).replaceAll(esc(FONT), esc(font))))
   return laidOut(els.map((e, i) => (e.type === 'image' ? '' : markup[i])), (groups) => els.map((e, i) => {
-    const b = groups[i].getBBox(), s = inkReach(e), far = effectReach(e)
-    const x = e.x + Math.min(0, b.x) - s, y = e.y + Math.min(0, b.y) - s
-    const r = e.x + Math.max(e.w, b.x + b.width) + s, d = e.y + Math.max(e.h, b.y + b.height) + s
+    const b = groups[i].getBBox(), [top, right, bottom, left] = reaches(e), far = effectReach(e), words = exact && 'text' in e ? lettersOf(e, font) : []
+    // The stroke of a box is on its sides. Text that runs out of it has none, and ends on half a unit, which is a whole pixel, to keep the sides sharp.
+    const past = (side: number, stroke: number, ink: number) => (e.type === 'line' || e.type === 'path' ? Math.max(side, ink) + stroke : ink > side + stroke + 0.01 ? Math.ceil(ink * 2) / 2 : side + stroke)
+    const x = e.x - past(0, left, -Math.min(b.x, ...words.map((w) => w.left))), y = e.y - past(0, top, -Math.min(b.y, ...words.map((w) => w.top)))
+    const r = e.x + past(e.w, right, Math.max(b.x + b.width, ...words.map((w) => w.right))), d = e.y + past(e.h, bottom, Math.max(b.y + b.height, ...words.map((w) => w.bottom)))
     const c = center(e), box = boxFromPoints([{ x, y }, { x: r, y }, { x: r, y: d }, { x, y: d }].map((p) => rotate(p, c, e.rotation)))
     return {
       markup: withEffects(e, e.type === 'image' ? markup[i] : placeText(markup[i], groups[i], font, 'text' in e ? e.font : undefined), `e${i}`),
@@ -153,23 +164,24 @@ function drawn(els: El[], font: string): { markup: string; box: Box }[] {
 
 /** The masks themselves are not drawn, except when nothing else is asked for. */
 const unmasked = (els: El[], masks: Masks) => { const rest = els.filter((e) => !masks.ids.has(e.id)); return rest.length ? rest : els }
-/** What the elements take up on the page, as far as masks let it show. */
-function area(els: El[], boxes: Box[], masks: Masks): Box {
+/** What the elements take up on the page, as far as masks let it show. Without a margin it is exact, or an edge would be cut or get a strip beside it. */
+function area(els: El[], boxes: Box[], masks: Masks, pad = PAD): Box {
   const box = union(els.flatMap((e, i) => masks.cut(e, boxes[i]) ?? []))
   if (!box) throw new Error('There is nothing to export yet.')
-  return { x: Math.floor(box.x - PAD), y: Math.floor(box.y - PAD), w: Math.ceil(box.w + PAD * 2), h: Math.ceil(box.h + PAD * 2) }
+  if (!pad) return { ...box, w: Math.max(1, box.w), h: Math.max(1, box.h) }
+  return { x: Math.floor(box.x - pad), y: Math.floor(box.y - pad), w: Math.ceil(box.w + pad * 2), h: Math.ceil(box.h + pad * 2) }
 }
 
 /** Each blurred background draws everything beneath it a second time, so many on top of each other would take forever. */
 const MAX_BACKDROPS = 6
 
 /** Draws the elements, cropped to `region` when given. `space` is the workspace of the board. */
-export const boardSvg = async (all: El[], background: string, region?: Box, font = FONT, masks = NO_MASKS, space?: string): Promise<string> => (await boardPicture(all, background, region, font, masks, space)).svg
+export const boardSvg = async (all: El[], background: string, region?: Box, font = FONT, masks = NO_MASKS, space?: string, pad = PAD): Promise<string> => (await boardPicture(all, background, region, font, masks, space, pad)).svg
 /** The same, with the part of the board it shows. */
-export async function boardPicture(all: El[], background: string, region?: Box, font = FONT, masks = NO_MASKS, space?: string): Promise<{ svg: string; box: Box }> {
+export async function boardPicture(all: El[], background: string, region?: Box, font = FONT, masks = NO_MASKS, space?: string, pad = PAD): Promise<{ svg: string; box: Box }> {
   await fontsReady()
-  const els = unmasked(all, masks), items = drawn(els, font), a = region ?? area(els, items.map((i) => i.box), masks), { hex, alpha } = plainColor(safeColor(background))
-  const paper = alpha ? `<rect width="${a.w}" height="${a.h}" fill="${esc(hex)}"${alpha < 1 ? ` fill-opacity="${n(alpha)}"` : ''}/>` : ''
+  const els = unmasked(all, masks), items = drawn(els, font, !pad), a = region ?? area(els, items.map((i) => i.box), masks, pad), { hex, alpha } = plainColor(safeColor(background))
+  const paper = alpha ? `<rect width="${n(a.w)}" height="${n(a.h)}" fill="${esc(hex)}"${alpha < 1 ? ` fill-opacity="${n(alpha)}"` : ''}/>` : ''
   let parts: string[] = [], backdrops = 0
   for (const [i, e] of els.entries()) {
     // Ids in a board file are free text and may repeat, so clip paths are numbered instead.
@@ -222,9 +234,9 @@ const markdownHtml = (content: string, base: string | null, width: number, prefi
 })
 
 /** A board as a web page: vector shapes, selectable text, and documents that still scroll and run. */
-async function boardHtml(all: El[], background: string, title: string, masks: Masks, space?: string): Promise<string> {
+async function boardHtml(all: El[], background: string, title: string, masks: Masks, space?: string, pad = PAD): Promise<string> {
   await fontsReady()
-  const els = unmasked(all, masks), a = area(els, drawn(els, FONT).map((i) => i.box), masks)
+  const els = unmasked(all, masks), a = area(els, drawn(els, FONT, !pad).map((i) => i.box), masks, pad)
   const parts: string[] = []
   for (const [i, e] of els.entries()) {
     const blur = backdropBlur(e), clip = masks.clip(e), cut = clip ? ` style="clip-path:path('${clip}')"` : ''
@@ -240,17 +252,20 @@ async function boardHtml(all: El[], background: string, title: string, masks: Ma
     parts.push(`<div class="el" style="left:${n(e.x - a.x)}px;top:${n(e.y - a.y)}px;width:${n(e.w)}px;height:${n(e.h)}px${e.rotation ? `;transform:rotate(${n(e.rotation)}deg)` : ''}${e.opacity < 1 ? `;opacity:${n(e.opacity)}` : ''}${e.blend ? `;mix-blend-mode:${e.blend}` : ''}">${blur ? `<div class="backdrop" style="clip-path:path('${masks.backdrop(e)}');-webkit-backdrop-filter:blur(${n(blur / 2)}px);backdrop-filter:blur(${n(blur / 2)}px)"></div>` : ''}${inner}</div>`)
   }
   // An element's box can cover others, so only what can be read or used takes the pointer.
-  const css = `body{margin:0;background:${esc(safeColor(background))}}\n.board{position:relative;isolation:isolate;width:${a.w}px;height:${a.h}px;margin:0 auto}\n` +
+  const css = `body{margin:0;background:${esc(safeColor(background))}}\n.board{position:relative;isolation:isolate;width:${n(a.w)}px;height:${n(a.h)}px;margin:0 auto}\n` +
     `.el{position:absolute;pointer-events:none}\n.backdrop{position:absolute;inset:0}\n.el>svg{display:block;position:relative;overflow:visible}\n.el text,.card{pointer-events:auto}\n${CARD_CSS}`
   return htmlPage(title, css + mdCss + await embeddedFonts(els, base64, space), `<div class="board">\n${parts.join('\n')}\n</div>`)
 }
 
-/** `masks` are those of the whole board, so that a part of it looks as it does there. `space` is the workspace it is in. */
-export async function exportBoard(format: ExportFormat, all: El[], background: string, title = 'Board', masks = NO_MASKS, space?: string): Promise<Uint8Array | string> {
-  const els = all.filter((e) => !e.hidden)
+/**
+ * `masks` are those of the whole board, so that a part of it looks as it does there. `space` is the workspace it is in.
+ * `part` is for a selection: it gets no margin, and as a picture no paper, which would show beside round corners.
+ */
+export async function exportBoard(format: ExportFormat, all: El[], background: string, title = 'Board', masks = NO_MASKS, space?: string, part = false): Promise<Uint8Array | string> {
+  const pad = part ? 0 : PAD, els = all.filter((e) => !e.hidden)
   if (all.length && !els.length) throw new Error('Everything here is hidden. Show an element, then export again.')
-  if (format === 'html') return boardHtml(els, background, title, masks, space)
-  const svg = await boardSvg(els, background, undefined, format === 'svg' ? FILE_FONT : FONT, masks, space)
+  if (format === 'html') return boardHtml(els, background, title, masks, space, pad)
+  const svg = await boardSvg(els, part && format !== 'pdf' ? 'transparent' : background, undefined, format === 'svg' ? FILE_FONT : FONT, masks, space, pad)
   if (format === 'svg') {
     const fonts = await embeddedFonts(els, base64, space)
     return fonts ? svg.replace(/<svg [^>]*>/, (open) => `${open}<style>${fonts}</style>`) : svg

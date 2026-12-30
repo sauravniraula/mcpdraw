@@ -371,7 +371,7 @@ test('exports only the selection, and explains when there is nothing to export',
   await layer('Second').click()
   const svg = await exportAs('svg')
   expect(texts(svg)).toEqual(['Second'])
-  expect(svg.toString()).toContain('width="166" height="166"')
+  expect(svg.toString()).toContain('width="102" height="102"')
   await layer('Third').click()
   await exportFails('svg', 'Everything here is hidden')
 })

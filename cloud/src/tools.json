@@ -313,7 +313,7 @@
         },
         "ids": {
           "type": "array",
-          "description": "For a board: export only these elements or folders. A frame brings what is on it.",
+          "description": "For a board: export only these elements or folders. A frame brings what is on it. The file ends at their edges, without the margin of a whole page, and PNG and SVG get a transparent background.",
           "items": {
             "type": "string"
           },
