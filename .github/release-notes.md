@@ -1,5 +1,10 @@
 MCPDraw is an editor for Markdown, HTML and edgeless boards, with a built-in MCP server.
 
+**New in 0.5.1**
+
+- **Fixed:** exporting a selection put a border around it. A selection now ends at its own edges, and as PNG or SVG its background is transparent. A whole board keeps its margin and background colour.
+- **Fixed:** a picture whose size is no whole number of pixels had a faint line at its right or bottom edge.
+
 **New in 0.5.0**
 
 - **A new name.** Openpleat is now called MCPDraw. Quit Openpleat before you open MCPDraw for the first time: it then takes over your documents, settings, fonts, connected AI apps and sign-in. Afterwards you can delete Openpleat.

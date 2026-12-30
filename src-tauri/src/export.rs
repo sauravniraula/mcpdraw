@@ -58,7 +58,9 @@ pub fn to_png(svg: &str, scale: f32) -> Result<Vec<u8>, String> {
         let scale = scale.min(MAX_SIDE / w).min(MAX_SIDE / h).min((MAX_AREA / (w * h)).sqrt());
         let mut map = tiny_skia::Pixmap::new((w * scale).round().max(1.0) as u32, (h * scale).round().max(1.0) as u32)
             .ok_or("The image is too large to export.")?;
-        resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut map.as_mut());
+        // The drawing fills the picture, or a size that is no whole number of pixels would leave its last ones half empty.
+        let fill = tiny_skia::Transform::from_scale(map.width() as f32 / w, map.height() as f32 / h);
+        resvg::render(&tree, fill, &mut map.as_mut());
         map.encode_png().map_err(|e| format!("The image could not be written: {e}"))
     })
 }

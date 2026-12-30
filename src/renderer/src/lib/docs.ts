@@ -325,7 +325,7 @@ export async function exportDoc(format: ExportFormat) {
       const { elements, groups, background, selection } = d.board.get()
       // A selected frame brings what is inside it.
       const chosen = withFrameContents(elements, selection)
-      data = await exportBoard(format, selection.length ? elements.filter((e) => chosen.has(e.id)) : elements, background, name, masksOf(elements, groups), space)
+      data = await exportBoard(format, selection.length ? elements.filter((e) => chosen.has(e.id)) : elements, background, name, masksOf(elements, groups), space, selection.length > 0)
     } else data = await exportText(format, d.kind, d.text, d.path, d.path ? await window.api.setPreview(`${d.id}-md`, '', d.path) : null, name, space)
     set({ busy: null })
     const path = await window.api.saveExport({ name, format, data })

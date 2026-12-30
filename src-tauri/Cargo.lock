@@ -2355,7 +2355,7 @@ dependencies = [
 
 [[package]]
 name = "mcpdraw"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "base64 0.23.1",
  "block2",

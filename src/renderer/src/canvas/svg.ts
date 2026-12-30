@@ -258,6 +258,18 @@ export function textBox(e: TextualEl): Layout & { x: number; y: number; w: numbe
   const w = Math.max(1, area.w - pad * 2), layout = layoutText(e.text, w, e)
   return { ...layout, w, x: area.x + pad, y: e.type === 'text' ? 0 : e.type === 'sticky' ? pad : area.y + (area.h - layout.height) / 2 }
 }
+/** What the letters of each run cover in the element's local space. Some, like a j, reach past the room they take up in a line. */
+export function lettersOf(e: TextualEl, family = FONT): { left: number; top: number; right: number; bottom: number }[] {
+  const ctx = e.text.trim() ? measuringWindow().document.createElement('canvas').getContext('2d') : null
+  if (!ctx) return []
+  const box = textBox(e)
+  ctx.textAlign = 'left'
+  return box.runs.map((r) => {
+    ctx.font = `${r.look.weight ?? weightOf(e)} ${e.fontSize}px ${fontStack(e.font).replace(FONT, family)}`
+    const m = ctx.measureText(r.text), y = box.y + r.y
+    return { left: box.x + r.left - m.actualBoundingBoxLeft, top: y - m.actualBoundingBoxAscent, right: box.x + r.right + Math.max(0, m.actualBoundingBoxRight - m.width), bottom: y + m.actualBoundingBoxDescent }
+  })
+}
 
 /**
  * Refits the box after the text or its style changed. Text boxes that hug their text keep doing so, resized

@@ -1,4 +1,6 @@
 import type { Page } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Api, OpenedFile } from '../../src/shared/api'
 import { expect, test } from './harness'
 
@@ -154,4 +156,52 @@ test('exporting a selected frame includes what is inside it', async ({ app, page
   expect(svg, 'only the selection').not.toContain('<ellipse')
   // One for the frame, one for the rectangle in it.
   expect(svg.match(/<rect\b/g)!.length).toBeGreaterThan(1)
+})
+
+test('a selection is exported without a border, a whole board with its margin', async ({ app, page }) => {
+  const rect = (id: string, x: number, more: object) => ({ id, type: 'shape', shape: 'rect', x, y: 0.5, w: 200, h: 100, rotation: 0, opacity: 1, fill: '#222222', stroke: 'transparent', strokeWidth: 4, dash: 'solid', radius: 0, text: '', fontSize: 16, color: '#000000', align: 'center', ...more })
+  const PAPER = 'fill="#f6f7f9"', open = (svg: string) => /<svg [^>]*?(width="[^>]*)>/.exec(svg)![1], place = (svg: string) => /transform="(translate[^"]*)"/.exec(svg)![1]
+  await app.openBoard([
+    rect('clear', 0.5, {}), rect('stroked', 400, { stroke: '#ff0000' }), rect('sided', 800, { stroke: '#ff0000', strokeWidths: [0, 0, 4, 0] }),
+    rect('shadow', 1200, { effects: [{ type: 'drop-shadow', x: 0, y: 4, blur: 10, spread: 0, color: '#000000', opacity: 0.5 }] })
+  ])
+  const files = async () => {
+    const svg = (await app.exportAs('svg')).toString(), html = (await app.exportAs('html')).toString(), drawn: string[] = []
+    for (const to of ['png', 'pdf'] as const) { await app.exportAs(to); drawn.push(app.converted.at(-1)!.svg) }
+    return { svg, html, png: drawn[0], pdf: drawn[1] }
+  }
+  // Strokes and shadows that show have room, and one that does not leaves no strip. Not even where nothing is on a whole pixel.
+  for (const [id, w, h, x, y] of [['clear', 200, 100, 0, 0], ['stroked', 204, 104, 2, 2], ['sided', 200, 102, 0, 0], ['shadow', 238, 138, 19, 19]] as const) {
+    await page.locator(`[data-layer=${id}]`).click()
+    const { svg, png, pdf, html } = await files()
+    for (const s of [svg, png, pdf]) { expect(open(s), id).toBe(`width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"`); expect(place(s), id).toBe(`translate(${x} ${y})`) }
+    expect(html, id).toContain(`width:${w}px;height:${h}px;margin:0 auto`)
+    expect([svg, png, pdf].map((s) => s.includes(PAPER)), id).toEqual([false, false, true])
+    const out = join(app.dir, `${id}.svg`)
+    await app.call('export_document', { path: out, ids: [id] })
+    expect(readFileSync(out, 'utf8'), 'the same for an AI app').toBe(svg)
+  }
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[role=treeitem][aria-selected=true]')).toHaveCount(0)
+  const { svg, png, pdf } = await files()
+  // The shadow of the last one reaches 19 further up than the shapes.
+  for (const s of [svg, png, pdf]) { expect(place(s)).toBe('translate(32.5 51.5)'); expect(s).toContain(PAPER) }
+})
+
+test('letters that reach past their text box are whole in the picture of a selection', async ({ app, page }) => {
+  await app.openBoard([{ id: 't', type: 'text', x: 0, y: 0, w: 300, h: 54, rotation: 0, opacity: 1, text: 'jjj', fontSize: 40, color: '#222222', align: 'left' }])
+  await page.locator('[data-layer=t]').click()
+  await app.exportAs('png')
+  const { svg } = app.converted.at(-1)!
+  // The most ink in a column just outside the picture, when the same drawing gets more room on the left.
+  const outside = await page.evaluate(async (svg) => {
+    const wide = svg.replace(/width="([\d.]+)" height="([\d.]+)" viewBox="0 0 [^"]*"/, (_, w, h) => `width="${Number(w) + 20}" height="${h}" viewBox="-20 0 ${Number(w) + 20} ${h}"`)
+    const i = new Image(); i.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(wide)}`; await i.decode()
+    const c = Object.assign(document.createElement('canvas'), { width: i.naturalWidth, height: i.naturalHeight }), g = c.getContext('2d')!
+    g.drawImage(i, 0, 0)
+    const most = (x: number, w: number) => Math.max(...g.getImageData(x, 0, w, c.height).data.filter((_, k) => k % 4 === 3))
+    return { left: most(0, 20), inside: most(20, 40) }
+  }, svg)
+  expect(outside.left).toBeLessThan(16)
+  expect(outside.inside).toBe(255)
 })
